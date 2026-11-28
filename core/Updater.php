@@ -263,150 +263,230 @@ class Updater
         ];
     }
 
-    private static function httpRequest(string $url, string $token = '', int $timeout = 20, ?string $saveToFile = null): array
+    private static function buildHeadersForUrl(string $url, string $token, bool $isDownload): array
     {
         $ua = 'Blogger-PHP-Updater/' . (defined('BLOGGER_VERSION') ? BLOGGER_VERSION : '1.0.0');
+        $host = strtolower((string)parse_url($url, PHP_URL_HOST));
+        $isApiHost = ($host === 'api.github.com');
+
         $headers = [
             'User-Agent: ' . $ua,
-            'Accept: application/vnd.github+json',
-            'X-GitHub-Api-Version: 2022-11-28',
+            'Accept: ' . ($isApiHost ? 'application/vnd.github+json' : ($isDownload ? 'application/zip, application/octet-stream, */*' : '*/*')),
         ];
-        if ($token !== '') {
+        if ($isApiHost) {
+            $headers[] = 'X-GitHub-Api-Version: 2022-11-28';
+        }
+        // Only send Authorization to GitHub API / github.com (codeload.github.com uses signed redirect URLs)
+        if ($token !== '' && ($host === 'api.github.com' || $host === 'github.com')) {
             $headers[] = 'Authorization: Bearer ' . $token;
         }
+        return $headers;
+    }
+
+    private static function resolveRedirectUrl(string $baseUrl, string $location): string
+    {
+        $loc = trim($location);
+        if ($loc === '') return '';
+        if (preg_match('#^https?://#i', $loc)) {
+            return $loc;
+        }
+        $p = parse_url($baseUrl);
+        if (!$p || empty($p['scheme']) || empty($p['host'])) return '';
+        $origin = $p['scheme'] . '://' . $p['host'] . (!empty($p['port']) ? ':' . $p['port'] : '');
+        if ($loc[0] === '/') {
+            return $origin . $loc;
+        }
+        $dir = isset($p['path']) ? rtrim(dirname($p['path']), '/') : '';
+        return $origin . $dir . '/' . $loc;
+    }
+
+    private static function curlSingleHop(string $url, array $headers, int $timeout, ?string $saveToFile, bool $verifySsl): array
+    {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
+        curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 15);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, $verifySsl);
+        curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, $verifySsl ? 2 : 0);
+        curl_setopt($ch, CURLOPT_HEADER, false);
+
+        $respHeaders = [];
+        curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $headerLine) use (&$respHeaders) {
+            $len = strlen($headerLine);
+            $parts = explode(':', $headerLine, 2);
+            if (count($parts) === 2) {
+                $respHeaders[strtolower(trim($parts[0]))] = trim($parts[1]);
+            }
+            return $len;
+        });
+
+        $fp = null;
+        $bytesWritten = 0;
+        if ($saveToFile !== null) {
+            $fp = @fopen($saveToFile, 'wb');
+            if (!$fp) {
+                curl_close($ch);
+                return ['ok' => false, 'code' => 0, 'errno' => -1, 'error' => 'Geçici indirme dosyası oluşturulamadı.', 'headers' => [], 'body' => '', 'bytes' => 0];
+            }
+            curl_setopt($ch, CURLOPT_WRITEFUNCTION, function ($ch, $chunk) use ($fp, &$bytesWritten) {
+                $len = strlen($chunk);
+                if ($len === 0) return 0;
+                $w = @fwrite($fp, $chunk);
+                if ($w === false) return 0;
+                $bytesWritten += $w;
+                return $w;
+            });
+        } else {
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        }
+
+        $body = curl_exec($ch);
+        $errno = curl_errno($ch);
+        $err = curl_error($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($fp) {
+            @fflush($fp);
+            @fclose($fp);
+            clearstatcache(true, $saveToFile);
+        }
+
+        return [
+            'ok' => ($errno === 0 && $code >= 200 && $code < 300),
+            'code' => $code,
+            'errno' => $errno,
+            'error' => $errno !== 0 ? $err : '',
+            'headers' => $respHeaders,
+            'body' => ($saveToFile !== null || !is_string($body)) ? '' : $body,
+            'bytes' => $bytesWritten,
+        ];
+    }
+
+    private static function httpRequest(string $url, string $token = '', int $timeout = 20, ?string $saveToFile = null): array
+    {
+        $isDownload = ($saveToFile !== null);
 
         if (function_exists('curl_init')) {
-            $ch = curl_init($url);
-            curl_setopt($ch, CURLOPT_HTTPHEADER, $headers);
-            curl_setopt($ch, CURLOPT_TIMEOUT, $timeout);
-            curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 12);
-            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
-            curl_setopt($ch, CURLOPT_MAXREDIRS, 5);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYPEER, true);
-            curl_setopt($ch, CURLOPT_SSL_VERIFYHOST, 2);
+            $currentUrl = $url;
+            $verifySsl = true;
+            for ($hop = 0; $hop <= 5; $hop++) {
+                $headers = self::buildHeadersForUrl($currentUrl, $token, $isDownload);
+                $res = self::curlSingleHop($currentUrl, $headers, $timeout, $saveToFile, $verifySsl);
 
-            $fp = null;
-            if ($saveToFile !== null) {
-                $fp = @fopen($saveToFile, 'wb');
-                if (!$fp) {
-                    curl_close($ch);
-                    return ['ok' => false, 'code' => 0, 'error' => 'Geçici indirme dosyası oluşturulamadı.'];
+                // Retry once without SSL verification if shared hosting has outdated CA bundle
+                if (($res['errno'] === 60 || $res['errno'] === 77) && $verifySsl) {
+                    $verifySsl = false;
+                    $res = self::curlSingleHop($currentUrl, $headers, $timeout, $saveToFile, false);
                 }
-                curl_setopt($ch, CURLOPT_FILE, $fp);
-                curl_setopt($ch, CURLOPT_RETURNTRANSFER, false);
-            } else {
-                curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-            }
 
-            $respHeaders = [];
-            curl_setopt($ch, CURLOPT_HEADERFUNCTION, function ($ch, $headerLine) use (&$respHeaders) {
-                $len = strlen($headerLine);
-                $parts = explode(':', $headerLine, 2);
-                if (count($parts) === 2) {
-                    $respHeaders[strtolower(trim($parts[0]))] = trim($parts[1]);
+                if ($res['errno'] !== 0) {
+                    if ($saveToFile !== null && is_file($saveToFile)) @unlink($saveToFile);
+                    return ['ok' => false, 'code' => (int)$res['code'], 'body' => '', 'headers' => $res['headers'], 'error' => 'Ağ hatası: ' . $res['error'], 'bytes' => 0];
                 }
-                return $len;
-            });
 
-            $body = curl_exec($ch);
-            $errno = curl_errno($ch);
-            $err = curl_error($ch);
-            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-            curl_close($ch);
-            if ($fp) {
-                @fclose($fp);
-            }
-
-            // Fallback retry if shared hosting has outdated CA bundle
-            if ($errno === 60 || $errno === 77) {
-                $ch2 = curl_init($url);
-                curl_setopt($ch2, CURLOPT_HTTPHEADER, $headers);
-                curl_setopt($ch2, CURLOPT_TIMEOUT, $timeout);
-                curl_setopt($ch2, CURLOPT_CONNECTTIMEOUT, 12);
-                curl_setopt($ch2, CURLOPT_FOLLOWLOCATION, true);
-                curl_setopt($ch2, CURLOPT_MAXREDIRS, 5);
-                curl_setopt($ch2, CURLOPT_SSL_VERIFYPEER, false);
-                curl_setopt($ch2, CURLOPT_SSL_VERIFYHOST, 0);
-                $fp2 = null;
-                if ($saveToFile !== null) {
-                    $fp2 = @fopen($saveToFile, 'wb');
-                    if (!$fp2) {
-                        curl_close($ch2);
-                        return ['ok' => false, 'code' => 0, 'error' => 'Geçici indirme dosyası oluşturulamadı.'];
-                    }
-                    curl_setopt($ch2, CURLOPT_FILE, $fp2);
-                    curl_setopt($ch2, CURLOPT_RETURNTRANSFER, false);
-                } else {
-                    curl_setopt($ch2, CURLOPT_RETURNTRANSFER, true);
+                // Follow HTTP 301/302/303/307/308 redirects manually (safe under open_basedir & cross-host auth)
+                if (in_array((int)$res['code'], [301, 302, 303, 307, 308], true) && !empty($res['headers']['location'])) {
+                    $nextUrl = self::resolveRedirectUrl($currentUrl, (string)$res['headers']['location']);
+                    if ($nextUrl === '') break;
+                    $currentUrl = $nextUrl;
+                    continue;
                 }
-                $body = curl_exec($ch2);
-                $errno = curl_errno($ch2);
-                $err = curl_error($ch2);
-                $code = (int)curl_getinfo($ch2, CURLINFO_HTTP_CODE);
-                curl_close($ch2);
-                if ($fp2) @fclose($fp2);
+
+                return [
+                    'ok' => $res['ok'],
+                    'code' => (int)$res['code'],
+                    'body' => $res['body'],
+                    'headers' => $res['headers'],
+                    'error' => $res['error'],
+                    'bytes' => (int)$res['bytes'],
+                ];
             }
 
-            if ($errno !== 0) {
-                if ($saveToFile !== null && is_file($saveToFile)) @unlink($saveToFile);
-                return ['ok' => false, 'code' => $code, 'error' => 'Ağ hatası: ' . $err];
-            }
-            return [
-                'ok' => $code >= 200 && $code < 300,
-                'code' => $code,
-                'body' => $saveToFile !== null ? '' : (string)$body,
-                'headers' => $respHeaders,
-                'error' => '',
-            ];
+            if ($saveToFile !== null && is_file($saveToFile)) @unlink($saveToFile);
+            return ['ok' => false, 'code' => 0, 'body' => '', 'headers' => [], 'error' => 'Çok fazla yönlendirme (redirect).', 'bytes' => 0];
         }
 
         if ((bool)@ini_get('allow_url_fopen')) {
-            $ctx = stream_context_create([
-                'http' => [
-                    'method' => 'GET',
-                    'header' => implode("\r\n", $headers) . "\r\n",
-                    'timeout' => $timeout,
-                    'ignore_errors' => true,
-                    'follow_location' => 1,
-                    'max_redirects' => 5,
-                ],
-                'ssl' => [
-                    'verify_peer' => true,
-                    'verify_peer_name' => true,
-                ],
-            ]);
-            $body = @file_get_contents($url, false, $ctx);
-            $code = 0;
-            $respHeaders = [];
-            if (isset($http_response_header) && is_array($http_response_header)) {
-                foreach ($http_response_header as $h) {
-                    if (preg_match('#^HTTP/\S+\s+(\d{3})#i', $h, $m)) {
-                        $code = (int)$m[1];
-                    } elseif (strpos($h, ':') !== false) {
-                        [$k, $v] = explode(':', $h, 2);
-                        $respHeaders[strtolower(trim($k))] = trim($v);
+            $currentUrl = $url;
+            $verifySsl = true;
+            for ($hop = 0; $hop <= 5; $hop++) {
+                $headers = self::buildHeadersForUrl($currentUrl, $token, $isDownload);
+                $ctx = stream_context_create([
+                    'http' => [
+                        'method' => 'GET',
+                        'header' => implode("\r\n", $headers) . "\r\n",
+                        'timeout' => $timeout,
+                        'ignore_errors' => true,
+                        'follow_location' => 0,
+                    ],
+                    'ssl' => [
+                        'verify_peer' => $verifySsl,
+                        'verify_peer_name' => $verifySsl,
+                    ],
+                ]);
+                $http_response_header = [];
+                $body = @file_get_contents($currentUrl, false, $ctx);
+                if ($body === false && $verifySsl) {
+                    $verifySsl = false;
+                    $ctx2 = stream_context_create([
+                        'http' => [
+                            'method' => 'GET',
+                            'header' => implode("\r\n", $headers) . "\r\n",
+                            'timeout' => $timeout,
+                            'ignore_errors' => true,
+                            'follow_location' => 0,
+                        ],
+                        'ssl' => [
+                            'verify_peer' => false,
+                            'verify_peer_name' => false,
+                        ],
+                    ]);
+                    $body = @file_get_contents($currentUrl, false, $ctx2);
+                }
+                $code = 0;
+                $respHeaders = [];
+                if (isset($http_response_header) && is_array($http_response_header)) {
+                    foreach ($http_response_header as $h) {
+                        if (preg_match('#^HTTP/\S+\s+(\d{3})#i', $h, $m)) {
+                            $code = (int)$m[1];
+                        } elseif (strpos($h, ':') !== false) {
+                            [$k, $v] = explode(':', $h, 2);
+                            $respHeaders[strtolower(trim($k))] = trim($v);
+                        }
                     }
                 }
-            }
-            if ($body === false) {
-                return ['ok' => false, 'code' => $code, 'error' => 'GitHub sunucusuna bağlanılamadı.'];
-            }
-            if ($saveToFile !== null) {
-                if (@file_put_contents($saveToFile, $body) === false) {
-                    return ['ok' => false, 'code' => $code, 'error' => 'İndirilen paket diske yazılamadı.'];
+                if ($body === false) {
+                    return ['ok' => false, 'code' => $code, 'body' => '', 'headers' => $respHeaders, 'error' => 'GitHub sunucusuna bağlanılamadı.', 'bytes' => 0];
                 }
-                $body = '';
+                if (in_array($code, [301, 302, 303, 307, 308], true) && !empty($respHeaders['location'])) {
+                    $nextUrl = self::resolveRedirectUrl($currentUrl, (string)$respHeaders['location']);
+                    if ($nextUrl === '') break;
+                    $currentUrl = $nextUrl;
+                    continue;
+                }
+                $bytes = strlen($body);
+                if ($saveToFile !== null) {
+                    if (@file_put_contents($saveToFile, $body) === false) {
+                        return ['ok' => false, 'code' => $code, 'body' => '', 'headers' => $respHeaders, 'error' => 'İndirilen paket diske yazılamadı.', 'bytes' => 0];
+                    }
+                    clearstatcache(true, $saveToFile);
+                    $body = '';
+                }
+                return [
+                    'ok' => $code >= 200 && $code < 300,
+                    'code' => $code,
+                    'body' => $body,
+                    'headers' => $respHeaders,
+                    'error' => '',
+                    'bytes' => $bytes,
+                ];
             }
-            return [
-                'ok' => $code >= 200 && $code < 300,
-                'code' => $code,
-                'body' => $body,
-                'headers' => $respHeaders,
-                'error' => '',
-            ];
+            return ['ok' => false, 'code' => 0, 'body' => '', 'headers' => [], 'error' => 'Çok fazla yönlendirme (redirect).', 'bytes' => 0];
         }
 
-        return ['ok' => false, 'code' => 0, 'error' => 'Sunucuda cURL veya allow_url_fopen etkin değil.'];
+        return ['ok' => false, 'code' => 0, 'body' => '', 'headers' => [], 'error' => 'Sunucuda cURL veya allow_url_fopen etkin değil.', 'bytes' => 0];
     }
 
     public static function check(bool $force = true): array
@@ -676,9 +756,11 @@ class Updater
         }
         $tmpZip = DATA_DIR . '/tmp_update_' . time() . '_' . bin2hex(random_bytes(4)) . '.zip';
         $dl = self::httpRequest($downloadUrl, $cfg['token'], 90, $tmpZip);
-        if (!$dl['ok'] || !is_file($tmpZip) || filesize($tmpZip) < 1024) {
+        clearstatcache(true, $tmpZip);
+        $dlSize = is_file($tmpZip) ? (int)@filesize($tmpZip) : 0;
+        if (!$dl['ok'] || $dlSize < 1024) {
             if (is_file($tmpZip)) @unlink($tmpZip);
-            return ['ok' => false, 'error' => 'Güncelleme paketi indirilemedi (HTTP ' . (int)$dl['code'] . '). ' . (string)$dl['error']];
+            return ['ok' => false, 'error' => 'Güncelleme paketi indirilemedi (HTTP ' . (int)$dl['code'] . ', ' . $dlSize . ' bayt). ' . (string)$dl['error']];
         }
 
         $zip = new ZipArchive();
