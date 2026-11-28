@@ -1,6 +1,6 @@
 {
-  "version": "1.0.0",
-  "build": 2026112802,
+  "version": "1.0.1",
+  "build": 2026112803,
   "released_at": "2026-11-28",
-  "notes": "v1.0.0 ilk kararlı sürüm: GitHub otomatik güncelleme, Türkiye ve global ödeme yöntemleri, Kazançlar/Tema kaydırmasız tek satır arayüz, Playlist otomatik oynatma ve yorumcu engelleme."
+  "notes": "Yorumlar sayfası Yayınlananlar/Engellenenler/Yorumcu Engelle araç çubuğu kaydırmasız tek satır düzeni ve GitHub ZIP indirme düzeltmesi."
 }
