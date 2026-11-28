@@ -1,0 +1,17 @@
+# Runtime data, database & backups (never commit user data)
+data/*
+!data/.htaccess
+!data/index.php
+
+# User media uploads
+uploads/*
+!uploads/.htaccess
+
+# Environment & OS files
+.env
+.env.local
+.DS_Store
+Thumbs.db
+*.swp
+*.bak
+*.log

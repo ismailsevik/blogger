@@ -1,0 +1,35 @@
+Options -Indexes
+
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Block direct HTTP access to database, config, templates, and core source files
+    RewriteRule ^data/ - [F,L]
+    RewriteRule ^core/ - [F,L]
+    RewriteRule ^templates/ - [F,L]
+    RewriteRule ^config\.php$ - [F,L]
+    RewriteRule \.(sqlite|sqlite3|db|sql|log)$ - [F,L]
+
+    # Clean Primary Blog Admin & Installer URLs
+    RewriteRule ^admin/?$ admin/index.php [QSA,L]
+    RewriteRule ^admin/(posts|stats|activity|comments|earnings|pages|layout|theme|settings|reading)/?$ admin/index.php?section=$1 [QSA,L]
+    RewriteRule ^admin/logout/?$ admin/index.php?logout=1 [QSA,L]
+    RewriteRule ^admin/editor(?:/(.*))?$ admin/editor.php?editor_path=$1 [QSA,L]
+    RewriteRule ^admin/preview/?$ admin/preview.php [QSA,L]
+    RewriteRule ^admin/api/?$ admin/api.php [QSA,L]
+    RewriteRule ^install/?$ install.php [QSA,L]
+    RewriteRule ^documentation/?$ index.php [QSA,L]
+
+    # Allow existing static files (assets, uploads)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Route everything else to index.php
+    RewriteRule ^(.*)$ index.php [QSA,L]
+</IfModule>
+
+<IfModule mod_headers.c>
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "SAMEORIGIN"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
