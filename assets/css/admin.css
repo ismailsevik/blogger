@@ -503,6 +503,47 @@ body.drawer-collapsed .workspace { margin-left: 0; }
   display: inline-flex; align-items: center; gap: 6px; margin: 0 0 10px;
   font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; color: var(--muted);
 }
+.section-toolbar.earnings-toolbar {
+  flex-wrap: nowrap; overflow: visible; gap: 8px; width: 100%;
+}
+.section-toolbar.earnings-toolbar .toolbar-left,
+.section-toolbar.earnings-toolbar .toolbar-right {
+  flex-wrap: nowrap; gap: 6px;
+}
+.section-toolbar.earnings-toolbar .btn-outline,
+.section-toolbar.earnings-toolbar .btn-orange {
+  padding: 6px 11px; font-size: 12.5px; gap: 5px; white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .section-toolbar.earnings-toolbar {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 5px;
+    overflow: visible;
+  }
+  .section-toolbar.earnings-toolbar .toolbar-left,
+  .section-toolbar.earnings-toolbar .toolbar-right {
+    display: contents;
+  }
+  .section-toolbar.earnings-toolbar .btn-outline,
+  .section-toolbar.earnings-toolbar .btn-orange {
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 8px 2px;
+    font-size: clamp(9.5px, 2.7vw, 11px);
+    line-height: 1.15;
+    text-align: center;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .section-toolbar.earnings-toolbar .btn-outline svg,
+  .section-toolbar.earnings-toolbar .btn-orange svg {
+    width: 16px; height: 16px;
+  }
+}
 .pay-gw-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 @media (max-width: 760px) { .pay-gw-grid { grid-template-columns: 1fr; } }
 .pay-gw-admin-card { padding: 12px 14px; margin-bottom: 0; transition: border-color .15s; }

@@ -1573,16 +1573,17 @@
       };
 
       ws.innerHTML = `
-        <div class="section-toolbar posts-toolbar">
+        <div class="section-toolbar earnings-toolbar">
           <div class="toolbar-left">
-            <button type="button" class="btn-outline ${activeTab === 'gateways' ? 'is-active-pill' : ''}" data-etab="gateways">${msIcon('payments', 16)} Ödeme · ${readyCount}</button>
-            <button type="button" class="btn-outline ${activeTab === 'orders' ? 'is-active-pill' : ''}" data-etab="orders">${msIcon('inbox', 16)} İşlemler · ${summary.counts.all || 0}</button>
-            <button type="button" class="btn-outline ${activeTab === 'adsense' ? 'is-active-pill' : ''}" data-etab="adsense">${msIcon('bar_chart', 16)} Reklamlar</button>
+            <button type="button" class="btn-outline ${activeTab === 'gateways' ? 'is-active-pill' : ''}" data-etab="gateways">${msIcon('payments', 16)}<span>Ödeme · ${readyCount}</span></button>
+            <button type="button" class="btn-outline ${activeTab === 'orders' ? 'is-active-pill' : ''}" data-etab="orders">${msIcon('inbox', 16)}<span>İşlemler · ${summary.counts.all || 0}</span></button>
+            <button type="button" class="btn-outline ${activeTab === 'adsense' ? 'is-active-pill' : ''}" data-etab="adsense">${msIcon('bar_chart', 16)}<span>Reklamlar</span></button>
           </div>
+          ${(activeTab === 'gateways' || activeTab === 'adsense') ? `
           <div class="toolbar-right">
-            ${activeTab === 'gateways' ? `<button type="button" class="btn-orange" id="savePaymentGatewaysBtn">${msIcon('check', 16)} Kaydet</button>` : ''}
-            ${activeTab === 'adsense' ? `<button type="button" class="btn-orange" id="saveEarningsBtn">${msIcon('check', 16)} Kaydet</button>` : ''}
-          </div>
+            ${activeTab === 'gateways' ? `<button type="button" class="btn-orange" id="savePaymentGatewaysBtn">${msIcon('check', 16)}<span>Kaydet</span></button>` : ''}
+            ${activeTab === 'adsense' ? `<button type="button" class="btn-orange" id="saveEarningsBtn">${msIcon('check', 16)}<span>Kaydet</span></button>` : ''}
+          </div>` : ''}
         </div>
 
         <div id="earnPaneGateways" style="display:${activeTab === 'gateways' ? 'block' : 'none'};">
@@ -4478,7 +4479,7 @@
       const uSt = state.updateStatus || {};
       const uRes = uSt.last_result || null;
       const uCfg = uSt.config || { repo: 'ismailsevik/blogger', branch: 'main', has_token: false };
-      const curVer = uSt.current_version || '4.4.0';
+      const curVer = uSt.current_version || '1.0.0';
       const curCommit = uSt.installed_commit_short ? ` · #${uSt.installed_commit_short}` : '';
       const hasUpd = !!(uRes && uRes.has_update);
       const latestVer = uRes && uRes.latest_version ? uRes.latest_version : curVer;
@@ -4716,7 +4717,7 @@
     const st = state.updateStatus || {};
     const res = st.last_result || {};
     const caps = st.capabilities || {};
-    const curVer = st.current_version || '4.4.0';
+    const curVer = st.current_version || '1.0.0';
     const nextVer = res.latest_version || curVer;
     const nextSha = res.latest_commit_short ? ` (#${res.latest_commit_short})` : '';
     const notes = (res.release_notes || '').trim();

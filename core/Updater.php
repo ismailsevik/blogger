@@ -141,7 +141,7 @@ class Updater
 
     public static function getLocalManifest(): array
     {
-        $ver = defined('BLOGGER_VERSION') ? (string)BLOGGER_VERSION : '4.4.0';
+        $ver = defined('BLOGGER_VERSION') ? (string)BLOGGER_VERSION : '1.0.0';
         $manifest = [
             'version' => $ver,
             'build' => 0,
@@ -196,7 +196,7 @@ class Updater
         $state = [
             'installed_commit' => '',
             'installed_tag' => '',
-            'installed_version' => defined('BLOGGER_VERSION') ? (string)BLOGGER_VERSION : '4.4.0',
+            'installed_version' => defined('BLOGGER_VERSION') ? (string)BLOGGER_VERSION : '1.0.0',
             'last_checked_at' => '',
             'last_updated_at' => '',
             'last_result' => null,
@@ -265,7 +265,7 @@ class Updater
 
     private static function httpRequest(string $url, string $token = '', int $timeout = 20, ?string $saveToFile = null): array
     {
-        $ua = 'Blogger-PHP-Updater/' . (defined('BLOGGER_VERSION') ? BLOGGER_VERSION : '4.4.0');
+        $ua = 'Blogger-PHP-Updater/' . (defined('BLOGGER_VERSION') ? BLOGGER_VERSION : '1.0.0');
         $headers = [
             'User-Agent: ' . $ua,
             'Accept: application/vnd.github+json',
@@ -521,7 +521,7 @@ class Updater
                 : ($apiBase . '/zipball/' . rawurlencode($releaseTag));
         }
         // Priority 2: Newer version.json version or build on branch
-        elseif ($branchVer !== '' && (version_compare($branchVer, $localVer, '>') || ($branchVer === $localVer && $branchBuild > $localBuild && $localBuild > 0))) {
+        elseif ($branchVer !== '' && (version_compare($branchVer, $localVer, '>') || ($branchBuild > $localBuild && $localBuild > 0))) {
             $hasUpdate = true;
             $source = 'branch';
             $latestVersion = $branchVer;
