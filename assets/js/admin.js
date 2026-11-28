@@ -1308,21 +1308,20 @@
       const activeFilterText = filterNames[state.commentFilter] || filterNames.published;
 
       const toolbarHtml = `
-        <div class="section-toolbar posts-toolbar">
+        <div class="section-toolbar comments-toolbar">
           <div class="toolbar-left">
             <button type="button" class="btn-outline ${!isBlockedView ? 'is-active-pill' : ''}" id="commentFilterBtn" title="Yorum durumu filtresi">
               ${msIcon('filter_list', 16)}
-              <span>${esc(activeFilterText)}</span>
-              ${msIcon('arrow_drop_down', 18)}
+              <span class="cbtn-label">${esc(activeFilterText)}${msIcon('arrow_drop_down', 16)}</span>
             </button>
           </div>
           ${canManageBlocks ? `
           <div class="toolbar-right">
             <button type="button" class="btn-outline ${isBlockedView ? 'is-active-pill' : ''}" id="viewBlockedBtn" title="Engellenen yorumcular">
-              ${msIcon('block', 16)} Engellenenler · ${c.blocked || 0}
+              ${msIcon('block', 16)}<span>Engellenenler · ${c.blocked || 0}</span>
             </button>
             <button type="button" class="btn-orange" id="addBlockedRuleBtn" title="Manuel yorumcu engelle">
-              ${msIcon('add', 17)} Yorumcu Engelle
+              ${msIcon('add', 17)}<span>Yorumcu Engelle</span>
             </button>
           </div>` : ''}
         </div>
