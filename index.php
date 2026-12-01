@@ -693,10 +693,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
     $honeypot = trim((string)($_POST['website_hp'] ?? ''));
 
     $targetPost = Blog::getPostById($postId);
-    $who = Blog::setting($blog, 'comment_who', 'name_email');
+    $who = Blog::setting($blog, 'comment_who', 'name_contact');
     $signedEmailSess = strtolower(trim((string)($_SESSION['reader_blog_' . (int)$blog['id']] ?? '')));
     $readerSignedIn = ($signedEmailSess !== '');
     $commentMethod = trim((string)($_POST['comment_method'] ?? ''));
+    if ($commentMethod === 'name_email' || $commentMethod === 'name_url') {
+        $commentMethod = 'name_contact';
+    }
 
     // Build allowed methods: logged-in Admin/Author/Subscriber & guests can choose their commenting method
     $allowedMethods = [];
@@ -707,7 +710,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
         $allowedMethods[] = 'subscriber';
     }
     if ($currentUser || $readerSignedIn || $who !== 'registered') {
-        $allowedMethods = array_values(array_unique(array_merge($allowedMethods, ['name_email', 'name_url', 'anonymous'])));
+        $allowedMethods = array_values(array_unique(array_merge($allowedMethods, ['name_contact', 'anonymous'])));
     }
     if (!in_array($commentMethod, $allowedMethods, true)) {
         $commentMethod = $allowedMethods[0] ?? 'registered';
@@ -737,10 +740,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
         $authorName = 'İsimsiz';
         $authorEmail = '';
         $authorUrl = '';
-    } elseif ($commentMethod === 'name_url') {
-        $authorEmail = '';
-    } elseif ($commentMethod === 'name_email') {
-        $authorUrl = '';
+    }
+
+    $isValidAuthorUrl = false;
+    if ($authorUrl !== '') {
+        $parsedHost = (string)(parse_url($authorUrl, PHP_URL_HOST) ?? '');
+        $isValidAuthorUrl = (bool)filter_var($authorUrl, FILTER_VALIDATE_URL)
+            && (bool)preg_match('#^https?://#i', $authorUrl)
+            && strpos($parsedHost, '.') !== false;
     }
 
     $postErrRedirect = $targetPost
@@ -758,11 +765,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
         $respondComment(false, 'Yorum yapmak için oturum açmanız gerekiyor.', $postErrRedirect ? sprintf($postErrRedirect, rawurlencode('Yorum yapmak için oturum açmanız gerekiyor.')) : null);
     } elseif ($content === '') {
         $respondComment(false, 'Lütfen yorumunuzu yazın.', $postErrRedirect ? sprintf($postErrRedirect, rawurlencode('Lütfen yorumunuzu yazın.')) : null);
-    } elseif ($commentMethod === 'name_email' && ($authorName === '' || !filter_var($authorEmail, FILTER_VALIDATE_EMAIL))) {
-        $msg = 'Yorum yapabilmek için Ad Soyad ve geçerli bir E-posta adresi girmeniz gerekiyor.';
-        $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);
-    } elseif ($commentMethod === 'name_url' && $authorName === '') {
+    } elseif ($commentMethod === 'name_contact' && $authorName === '') {
         $msg = 'Lütfen Ad Soyad alanını doldurun.';
+        $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);
+    } elseif ($commentMethod === 'name_contact' && $authorEmail === '' && $authorUrl === '') {
+        $msg = 'Yorum yapabilmek için E-posta adresi veya Web sitesi alanlarından en az birini doldurmanız gerekiyor.';
+        $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);
+    } elseif ($commentMethod === 'name_contact' && $authorEmail !== '' && !filter_var($authorEmail, FILTER_VALIDATE_EMAIL)) {
+        $msg = 'Lütfen geçerli bir e-posta adresi girin.';
+        $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);
+    } elseif ($commentMethod === 'name_contact' && $authorUrl !== '' && !$isValidAuthorUrl) {
+        $msg = 'Lütfen geçerli bir web sitesi adresi girin (örn: https://ornek.com).';
         $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);
     } else {
         // Check if commenter is blocked (admins/authors posting with their account are never blocked)
@@ -789,7 +802,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
             $parentId,
             mb_substr($authorName, 0, 100),
             mb_substr($authorEmail, 0, 150),
-            filter_var($authorUrl, FILTER_VALIDATE_URL) ? $authorUrl : '',
+            $isValidAuthorUrl ? mb_substr($authorUrl, 0, 255) : '',
             $commentUserId,
             mb_substr($content, 0, 4000),
             $status,

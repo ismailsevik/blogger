@@ -330,9 +330,26 @@
       positionMenuNearBtn(btn, menu);
     }
   }
+  // Keep mobile Post/Page Settings sidebar anchored cleanly below the toolbar (never hidden under toolbar/components)
+  const toolbarEl = document.getElementById('edToolbar');
+  function syncSidebarTop() {
+    if (!toolbarEl) return;
+    const rect = toolbarEl.getBoundingClientRect();
+    const topPx = Math.max(0, Math.ceil(rect.bottom));
+    document.documentElement.style.setProperty('--ed-sidebar-top', topPx + 'px');
+  }
+  syncSidebarTop();
+  requestAnimationFrame(syncSidebarTop);
+  window.addEventListener('load', syncSidebarTop, { passive: true });
+  window.addEventListener('resize', syncSidebarTop, { passive: true });
+  if (toolbarEl && typeof ResizeObserver === 'function') {
+    new ResizeObserver(syncSidebarTop).observe(toolbarEl);
+  }
+
   document.addEventListener('click', () => closeAllPopovers());
   window.addEventListener('scroll', () => {
     closeAllPopovers();
+    syncSidebarTop();
     if (typeof selectedEl !== 'undefined' && selectedEl && typeof positionElBar === 'function') {
       positionElBar(selectedEl);
     }
@@ -372,6 +389,7 @@
 
   // Toggle Right Sidebar
   document.getElementById('toggleSettingsBtn').onclick = () => {
+    syncSidebarTop();
     if (window.innerWidth <= 860) sidebarEl.classList.toggle('mobile-open');
     else sidebarEl.classList.toggle('collapsed');
   };

@@ -2252,7 +2252,8 @@ switch ($action) {
         $opts = [
             'status' => (string)($_POST['status'] ?? 'published'),
             'extra_label' => trim((string)($_POST['extra_label'] ?? '')),
-            'skip_duplicates' => !isset($_POST['skip_duplicates']) || !empty($_POST['skip_duplicates'])
+            'skip_duplicates' => !isset($_POST['skip_duplicates']) || !empty($_POST['skip_duplicates']),
+            'tmp_path' => (string)$_FILES['file']['tmp_name']
         ];
         $res = Importer::importFile($blogId, (int)$user['id'], (string)($_FILES['file']['name'] ?? 'import.xml'), $raw, $opts);
         if (!empty($res['ok'])) {
@@ -2976,7 +2977,7 @@ switch ($action) {
                     'kind' => ($p['type'] === 'page') ? 'page' : 'post',
                     'id' => (int)$p['id'],
                     'title' => $title,
-                    'subtitle' => $excerpt !== '' ? mb_substr($excerpt, 0, 140, 'UTF-8') : (($p['type'] === 'page') ? 'Sayfa' : 'Yayın'),
+                    'subtitle' => $excerpt !== '' ? mb_substr($excerpt, 0, 140, 'UTF-8') : '',
                     'meta' => trim(($p['author_name'] ? ($p['author_name'] . ' · ') : '') . ($stMap[$prevSt] ?? 'Taslak')),
                     'deleted_at' => $delAt,
                     'deleted_formatted' => $fmtDel($delAt),

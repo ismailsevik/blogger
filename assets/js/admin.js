@@ -4320,17 +4320,6 @@
           <div class="html-ed-body">
             <textarea id="ehXmlCode" class="html-ed-area" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="soft" placeholder="Blogger tema XML / HTML kodunuzu buraya yazın..."></textarea>
           </div>
-          <div class="html-ed-footer" id="ehFooterBar">
-            <div class="html-ed-foot-left">
-              <button type="button" class="btn-outline btn-sm" id="ehPrevPageBtn">‹ Önceki</button>
-              <span class="html-ed-range" id="ehRangeInfo">Satır 1–1</span>
-              <button type="button" class="btn-outline btn-sm" id="ehNextPageBtn">Sonraki ›</button>
-            </div>
-            <div class="html-ed-foot-right">
-              <input type="number" id="ehGotoLineInput" class="html-ed-goto" min="1" placeholder="Satır no">
-              <button type="button" class="btn-outline btn-sm" id="ehToggleModeBtn" title="Hızlı sayfalı mod / Tüm kodu göster">Tüm Kod</button>
-            </div>
-          </div>
         </div>
       `;
 
@@ -4341,97 +4330,31 @@
       const jumpMenu = document.getElementById('ehJumpMenu');
       const replaceBar = document.getElementById('ehReplaceBar');
       const saveBtn = document.getElementById('ehSaveBtn');
-      const prevBtn = document.getElementById('ehPrevPageBtn');
-      const nextBtn = document.getElementById('ehNextPageBtn');
-      const rangeInfoEl = document.getElementById('ehRangeInfo');
-      const gotoIn = document.getElementById('ehGotoLineInput');
-      const modeToggleBtn = document.getElementById('ehToggleModeBtn');
 
-      const WIN_LINES = 220;
-      const MAX_WIN_CHARS = 32000;
-      let xmlLines = rawXml.split('\n');
-      let fullMode = xmlLines.length <= 320 && rawXml.length <= 36000;
-      let winStart = 0;
-      let winLen = xmlLines.length;
+      let lineCount = rawXml.split('\n').length;
       let dirty = false;
-      let windowDirty = false;
       let lastMetaStr = '';
-      let lastFindLine = 0;
-      let lastFindCol = 0;
+      let lastFindPos = 0;
 
-      const updateMeta = () => {
-        const nextStr = `${tplData.theme_name || 'Tema'} · ${xmlLines.length} satır${dirty ? ' · Değiştirildi' : ''}`;
+      const updateMeta = (recount = false) => {
+        if (recount) {
+          lineCount = area.value.split('\n').length;
+        }
+        const nextStr = `${tplData.theme_name || 'Tema'} · ${lineCount} satır${dirty ? ' · Değiştirildi' : ''}`;
         if (nextStr !== lastMetaStr) {
           lastMetaStr = nextStr;
           metaEl.textContent = nextStr;
         }
       };
 
-      const computeWindowLen = (startIdx) => {
-        if (fullMode) return xmlLines.length;
-        let len = 0;
-        let chars = 0;
-        while (startIdx + len < xmlLines.length && len < WIN_LINES) {
-          const lineChars = xmlLines[startIdx + len].length + 1;
-          if (len > 0 && chars + lineChars > MAX_WIN_CHARS) break;
-          chars += lineChars;
-          len++;
-        }
-        return Math.max(1, len);
-      };
+      const getFullXml = () => area.value;
 
-      const updateFooter = () => {
-        const total = xmlLines.length;
-        const startNum = winStart + 1;
-        const endNum = Math.min(total, winStart + winLen);
-        rangeInfoEl.textContent = fullMode
-          ? `Tümü · ${total} satır`
-          : `Satır ${startNum}–${endNum} / ${total}`;
-        prevBtn.disabled = fullMode || winStart <= 0;
-        nextBtn.disabled = fullMode || endNum >= total;
-        prevBtn.style.display = fullMode ? 'none' : '';
-        nextBtn.style.display = fullMode ? 'none' : '';
-        modeToggleBtn.textContent = fullMode ? 'Hızlı Mod' : 'Tüm Kod';
-        gotoIn.max = String(total);
-      };
+      area.value = rawXml;
+      area.scrollTop = 0;
+      updateMeta();
 
-      const commitWindow = () => {
-        if (!windowDirty) return;
-        const edited = area.value.split('\n');
-        xmlLines.splice(winStart, winLen, ...edited);
-        winLen = edited.length;
-        windowDirty = false;
-        updateMeta();
-        updateFooter();
-      };
-
-      const getFullXml = () => {
-        commitWindow();
-        return xmlLines.join('\n');
-      };
-
-      const loadWindow = (startIdx) => {
-        commitWindow();
-        if (fullMode) {
-          winStart = 0;
-          winLen = xmlLines.length;
-          area.value = xmlLines.join('\n');
-        } else {
-          winStart = Math.max(0, Math.min(xmlLines.length - 1, startIdx));
-          winLen = computeWindowLen(winStart);
-          area.value = xmlLines.slice(winStart, winStart + winLen).join('\n');
-        }
-        windowDirty = false;
-        area.scrollTop = 0;
-        updateMeta();
-        updateFooter();
-      };
-
-      loadWindow(0);
-
-      // Zero-overhead input listener: NEVER serializes area.value or touches layout during typing
+      // Zero-overhead input listener: avoids expensive layout/splitting on every keystroke
       area.addEventListener('input', () => {
-        windowDirty = true;
         if (!dirty) {
           dirty = true;
           updateMeta();
@@ -4439,24 +4362,20 @@
       });
 
       const jumpToLine = (lineNum, selectStartCol = 0, selectLen = -1) => {
-        commitWindow();
-        const ln = Math.max(1, Math.min(xmlLines.length, parseInt(lineNum, 10) || 1));
+        const lines = area.value.split('\n');
+        const total = Math.max(1, lines.length);
+        const ln = Math.max(1, Math.min(total, parseInt(lineNum, 10) || 1));
         const targetIdx = ln - 1;
-        if (!fullMode && (targetIdx < winStart || targetIdx >= winStart + winLen)) {
-          loadWindow(Math.max(0, targetIdx - 12));
-        }
-        const localIdx = targetIdx - winStart;
         let charPos = 0;
-        for (let i = 0; i < localIdx; i++) {
-          charPos += (xmlLines[winStart + i] ? xmlLines[winStart + i].length : 0) + 1;
+        for (let i = 0; i < targetIdx; i++) {
+          charPos += (lines[i] ? lines[i].length : 0) + 1;
         }
-        const curLineText = xmlLines[targetIdx] || '';
+        const curLineText = lines[targetIdx] || '';
         const selFrom = charPos + Math.max(0, selectStartCol);
         const selTo = selectLen >= 0 ? (selFrom + selectLen) : (charPos + curLineText.length);
         area.focus();
         area.setSelectionRange(selFrom, selTo);
-        // Approximate vertical scroll smoothly without expensive DOM scans
-        const ratio = winLen > 1 ? (localIdx / winLen) : 0;
+        const ratio = total > 1 ? (targetIdx / total) : 0;
         area.scrollTop = Math.max(0, Math.round(area.scrollHeight * ratio - area.clientHeight * 0.25));
       };
 
@@ -4487,30 +4406,6 @@
         };
       }
 
-      prevBtn.onclick = () => {
-        commitWindow();
-        if (winStart <= 0) return;
-        loadWindow(Math.max(0, winStart - WIN_LINES));
-      };
-      nextBtn.onclick = () => {
-        commitWindow();
-        if (winStart + winLen >= xmlLines.length) return;
-        loadWindow(winStart + winLen);
-      };
-      gotoIn.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          const n = parseInt(gotoIn.value, 10);
-          if (n > 0) jumpToLine(n);
-        }
-      });
-      modeToggleBtn.onclick = () => {
-        commitWindow();
-        fullMode = !fullMode;
-        loadWindow(fullMode ? 0 : winStart);
-        toast(fullMode ? 'Tüm kod yüklendi.' : 'Hızlı sayfalı mod etkinleştirildi.');
-      };
-
       document.getElementById('ehToggleReplaceBtn').onclick = () => {
         replaceBar.classList.toggle('open');
         if (replaceBar.classList.contains('open')) document.getElementById('ehFindInput').focus();
@@ -4526,7 +4421,6 @@
             area.value = area.value.substring(0, s) + '  ' + area.value.substring(en);
             area.selectionStart = area.selectionEnd = s + 2;
           }
-          windowDirty = true;
           if (!dirty) { dirty = true; updateMeta(); }
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
@@ -4538,34 +4432,35 @@
         }
       });
 
-      // Full-file Find & Replace across all xmlLines (instant jump to matching window)
+      // Full-file Find & Replace across template code
       const findIn = document.getElementById('ehFindInput');
       const repIn = document.getElementById('ehReplaceInput');
       const doFindNext = () => {
         const q = findIn.value;
         if (!q) return false;
-        commitWindow();
+        const val = area.value;
+        const low = val.toLowerCase();
         const ql = q.toLowerCase();
-        const total = xmlLines.length;
-        for (let pass = 0; pass < 2; pass++) {
-          const startL = pass === 0 ? lastFindLine : 0;
-          const endL = pass === 0 ? total : Math.min(total, lastFindLine + 1);
-          for (let li = startL; li < endL; li++) {
-            const fromCol = (pass === 0 && li === lastFindLine) ? lastFindCol : 0;
-            const idx = xmlLines[li].toLowerCase().indexOf(ql, fromCol);
-            if (idx !== -1) {
-              lastFindLine = li;
-              lastFindCol = idx + ql.length;
-              jumpToLine(li + 1, idx, ql.length);
-              return true;
-            }
-          }
+        let idx = low.indexOf(ql, lastFindPos);
+        if (idx === -1 && lastFindPos > 0) {
+          idx = low.indexOf(ql, 0);
+        }
+        if (idx !== -1) {
+          lastFindPos = idx + ql.length;
+          area.focus();
+          area.setSelectionRange(idx, idx + ql.length);
+          const before = val.slice(0, idx);
+          const lineIdx = before.split('\n').length - 1;
+          const totalLines = Math.max(1, val.split('\n').length);
+          const ratio = totalLines > 1 ? (lineIdx / totalLines) : 0;
+          area.scrollTop = Math.max(0, Math.round(area.scrollHeight * ratio - area.clientHeight * 0.25));
+          return true;
         }
         toast('Bulunamadı: ' + q);
         return false;
       };
       findIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doFindNext(); } });
-      findIn.addEventListener('input', () => { lastFindLine = winStart; lastFindCol = 0; });
+      findIn.addEventListener('input', () => { lastFindPos = 0; });
       document.getElementById('ehFindNextBtn').onclick = doFindNext;
       document.getElementById('ehReplaceOneBtn').onclick = () => {
         const q = findIn.value;
@@ -4580,30 +4475,23 @@
             area.value = area.value.substring(0, s) + r + area.value.substring(en);
             area.setSelectionRange(s, s + r.length);
           }
-          windowDirty = true;
+          lastFindPos = s + r.length;
           dirty = true;
-          updateMeta();
-          commitWindow();
+          updateMeta(true);
         }
         doFindNext();
       };
       document.getElementById('ehReplaceAllBtn').onclick = () => {
         const q = findIn.value;
         if (!q) return;
-        commitWindow();
         const rep = repIn.value;
-        let count = 0;
-        for (let i = 0; i < xmlLines.length; i++) {
-          if (xmlLines[i].includes(q)) {
-            const parts = xmlLines[i].split(q);
-            count += parts.length - 1;
-            xmlLines[i] = parts.join(rep);
-          }
-        }
+        const parts = area.value.split(q);
+        const count = parts.length - 1;
         if (count === 0) { toast('Eşleşme bulunamadı.'); return; }
+        area.value = parts.join(rep);
         dirty = true;
-        windowDirty = false;
-        loadWindow(winStart);
+        lastFindPos = 0;
+        updateMeta(true);
         toast(`${count} eşleşme değiştirildi.`);
       };
 
@@ -4649,8 +4537,7 @@
           bindJumpMenuItems();
           statusEl.className = 'html-ed-status ' + (insp.xml_valid !== false ? 'ok' : 'warn');
           statusEl.textContent = insp.xml_valid !== false ? 'XML Geçerli' : `${(insp.xml_warnings || []).length} Uyarı`;
-          updateMeta();
-          updateFooter();
+          updateMeta(true);
           toast(`Tema kodu kaydedildi · ${res.section_count || 0} bölüm · ${res.synced_widgets || 0} widget`);
         } catch (err) {
           toast('Kaydetme hatası: ' + err.message);
@@ -4983,7 +4870,7 @@
         <div class="settings-group-title">${msIcon('widgets', 16)} Blogu Yönet</div>
         <div class="setting-row" id="importXmlRow">
           ${ico('upload')}
-          <div class="setting-info"><div class="setting-label">İçeriği içe aktar</div><div class="setting-value">Blogger, WordPress, RSS/Atom, JSON, Markdown</div></div>
+          <div class="setting-info"><div class="setting-label">İçeriği içe aktar</div><div class="setting-value">Blogger, WordPress, Substack, RSS/Atom, JSON, Markdown</div></div>
           <span class="setting-action">${msIcon('upload', 16)}${msIcon('chevron_right', 18)}</span>
         </div>
         <a class="setting-row" href="${apiUrl()}?action=export_blog_xml&blog_id=${state.blogId}">
@@ -6512,16 +6399,18 @@
   function getCommentWhoLabel(val) {
     const map = {
       anyone: 'Herkes — İsimsiz dahil',
-      name_email: 'Ad Soyad ve E-posta ile',
-      name_url: 'Ad Soyad ve Web Sitesi ile',
+      name_contact: 'Ad Soyad ve E-posta / Web Sitesi ile',
+      name_email: 'Ad Soyad ve E-posta / Web Sitesi ile',
+      name_url: 'Ad Soyad ve E-posta / Web Sitesi ile',
       registered: 'Yalnızca kayıtlı kullanıcılar'
     };
-    return map[val] || map.name_email;
+    return map[val] || map.name_contact;
   }
 
   function openCommentRulesModal() {
     const s = state.blog.settings_arr || {};
-    const cur = s.comment_who || 'name_email';
+    const rawCur = s.comment_who || 'name_contact';
+    const cur = (rawCur === 'name_email' || rawCur === 'name_url') ? 'name_contact' : rawCur;
     const modAlways = s.comment_moderation === 'always';
     const notifyOn = parseInt(s.comment_notify_email === undefined ? 1 : s.comment_notify_email, 10) !== 0;
     openModal({
@@ -6529,9 +6418,8 @@
       bodyHtml: `
         <div class="field">
           <label>Kimler yorum yapabilir?</label>
-          <label class="choice-row"><input type="radio" name="cwMode" value="name_email" ${cur === 'name_email' ? 'checked' : ''}><span><strong>Ad Soyad ve E-posta ile</strong><br><small style="color:var(--muted)">Ziyaretçiler Ad Soyad ve geçerli E-posta girerek yorum yapar.</small></span></label>
-          <label class="choice-row"><input type="radio" name="cwMode" value="name_url" ${cur === 'name_url' ? 'checked' : ''}><span><strong>Ad Soyad ve Web Sitesi ile</strong><br><small style="color:var(--muted)">Ad Soyad zorunlu, isteğe bağlı web sitesi bağlantısı eklenebilir.</small></span></label>
-          <label class="choice-row"><input type="radio" name="cwMode" value="anyone" ${cur === 'anyone' ? 'checked' : ''}><span><strong>Herkes — İsimsiz dahil</strong><br><small style="color:var(--muted)">İsim veya e-posta girmeden de yorum yapılabilir.</small></span></label>
+          <label class="choice-row"><input type="radio" name="cwMode" value="name_contact" ${cur === 'name_contact' ? 'checked' : ''}><span><strong>Ad Soyad ve E-posta / Web Sitesi ile</strong><br><small style="color:var(--muted)">Ziyaretçiler Ad Soyad ile birlikte E-posta veya Web sitesi alanlarından en az birini girerek yorum yapar.</small></span></label>
+          <label class="choice-row"><input type="radio" name="cwMode" value="anyone" ${cur === 'anyone' ? 'checked' : ''}><span><strong>Herkes — İsimsiz dahil</strong><br><small style="color:var(--muted)">İsim veya iletişim bilgisi girmeden de yorum yapılabilir.</small></span></label>
           <label class="choice-row"><input type="radio" name="cwMode" value="registered" ${cur === 'registered' ? 'checked' : ''}><span><strong>Yalnızca kayıtlı kullanıcılar</strong><br><small style="color:var(--muted)">Sadece oturum açmış yöneticiler ve özel okuyucular yorum yapabilir.</small></span></label>
         </div>
         <div class="field" style="margin-bottom:0;padding-top:10px;border-top:1px solid var(--border-light);">
@@ -6553,7 +6441,7 @@
         const sel = modalBody.querySelector('input[name="cwMode"]:checked');
         const res = await apiPost('save_settings', {
           settings: {
-            comment_who: sel ? sel.value : 'name_email',
+            comment_who: sel ? sel.value : 'name_contact',
             comment_moderation: document.getElementById('cwModAlways').checked ? 'always' : 'never',
             comment_notify_email: document.getElementById('cwNotifyEmail').checked ? 1 : 0
           }
@@ -6962,7 +6850,7 @@
 
         <div id="impPaneRss">
           <div class="field">
-            <label>Blogger Blog veya RSS / Atom URL</label>
+            <label>Blogger, Substack veya RSS / Atom URL</label>
             <input type="url" id="impRssUrl" placeholder="https://ornekblog.blogspot.com">
           </div>
           <div class="field">
@@ -6976,10 +6864,10 @@
         </div>
 
         <div id="impPaneFile" style="display:none;">
-          <p style="margin-top:0;color:var(--muted);font-size:13px;">Desteklenen platform dosyaları: <strong>Google Blogger XML</strong>, <strong>WordPress WXR XML</strong>, <strong>Ghost / Medium JSON</strong>, <strong>Markdown .md</strong> ve <strong>HTML</strong>.</p>
+          <p style="margin-top:0;color:var(--muted);font-size:13px;">Desteklenen platform dosyaları: <strong>Google Blogger XML</strong>, <strong>WordPress WXR XML</strong>, <strong>Substack (.zip / .csv)</strong>, <strong>Ghost / Medium JSON</strong>, <strong>Markdown .md</strong> ve <strong>HTML</strong>.</p>
           <div class="field">
             <label>Yedek veya İçerik Dosyası Seçin</label>
-            <input type="file" id="impContentFile" accept=".xml,.rss,.atom,.json,.md,.markdown,.html,.htm">
+            <input type="file" id="impContentFile" accept=".xml,.rss,.atom,.json,.md,.markdown,.html,.htm,.zip,.csv">
           </div>
         </div>
 
@@ -8076,8 +7964,10 @@
   }
 
   // ==================== 9. TRASH (POSTS, PAGES, MEDIA, COMMENTS) ====================
-  async function renderTrashSection() {
-    ws.innerHTML = '<div class="loading-state">Çöp kutusu yükleniyor...</div>';
+  async function renderTrashSection(keepSearchFocus = false) {
+    if (!keepSearchFocus) {
+      ws.innerHTML = '<div class="loading-state">Çöp kutusu yükleniyor...</div>';
+    }
     state.selectedTrash.clear();
     const activeTab = state.trashTab || 'all';
     const formatBytes = (b) => {
@@ -8111,6 +8001,7 @@
         <div class="section-toolbar trash-toolbar">
           <div class="toolbar-left">
             <h2 style="margin:0;font-weight:500;">Çöp Kutusu</h2>
+            <span class="reading-count-pill">${counts.all || 0} öğe</span>
           </div>
           <div class="toolbar-right trash-toolbar-right">
             <input type="search" id="trashSearchInput" class="html-ed-search trash-search-in" value="${esc(state.trashSearch || '')}" placeholder="Çöp kutusunda ara...">
@@ -8118,62 +8009,74 @@
           </div>
         </div>
 
-        <div class="activity-filter-bar trash-filter-bar">
-          ${tabs.map(([k, lbl, ico, cnt]) => `
-            <button type="button" class="activity-pill ${activeTab === k ? 'active' : ''}" data-trash-tab="${k}" title="${esc(lbl)} (${cnt})" aria-label="${esc(lbl)} (${cnt})">
-              ${msIcon(ico, 18)}
-              ${cnt > 0 ? `<span class="pill-cnt-badge">${cnt > 99 ? '99+' : cnt}</span>` : ''}
-            </button>
-          `).join('')}
+        <div class="trash-subbar">
+          <div class="activity-filter-bar trash-filter-bar" style="margin-bottom:0;">
+            ${tabs.map(([k, lbl, ico, cnt]) => `
+              <button type="button" class="activity-pill ${activeTab === k ? 'active' : ''}" data-trash-tab="${k}" title="${esc(lbl)} (${cnt})" aria-label="${esc(lbl)} (${cnt})">
+                ${msIcon(ico, 18)}
+                ${cnt > 0 ? `<span class="pill-cnt-badge">${cnt > 99 ? '99+' : cnt}</span>` : ''}
+              </button>
+            `).join('')}
+          </div>
+          ${items.length > 0 ? `
+            <label class="trash-select-all-pill">
+              <input type="checkbox" id="trashSelectAllTop">
+              <span>Tümünü seç (${items.length})</span>
+            </label>
+          ` : ''}
         </div>
 
-        <div class="bulk-bar" id="trashBulkBar" style="display:none;margin-bottom:10px;">
-          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;">
+        <div class="bulk-bar trash-bulk-bar" id="trashBulkBar" style="display:none;">
+          <label class="bulk-bar-left" style="cursor:pointer;font-size:13px;">
             <input type="checkbox" id="trashSelectAll">
-            <span><strong id="trashSelCount">0</strong> seçili</span>
+            <span><strong id="trashSelCount">0</strong> öğe seçildi</span>
           </label>
-          <div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;">
-            <button type="button" class="btn-orange btn-sm" id="trashBulkRestoreBtn">${msIcon('restore_from_trash', 15)} Geri Yükle</button>
-            <button type="button" class="btn-outline btn-sm danger" id="trashBulkDeleteBtn">${msIcon('delete', 15)} Kalıcı Sil</button>
+          <div class="trash-bulk-actions">
+            <button type="button" class="btn-orange btn-sm" id="trashBulkRestoreBtn">${msIcon('restore_from_trash', 15)} <span>Geri Yükle</span></button>
+            <button type="button" class="btn-outline btn-sm danger" id="trashBulkDeleteBtn">${msIcon('delete', 15)} <span>Kalıcı Sil</span></button>
           </div>
         </div>
 
         <div class="post-list trash-list">
           ${items.length === 0 ? `
-            <div class="card card-pad" style="text-align:center;color:var(--muted);padding:48px 20px;">
-              <div style="opacity:.45;margin-bottom:8px;">${msIcon('delete', 40)}</div>
-              <div style="font-size:15px;font-weight:500;color:var(--text);margin-bottom:4px;">Çöp kutusu boş</div>
-              <div style="font-size:13px;">Silinen yayınlar, sayfalar, dosyalar ve yorumlar burada saklanır. İstediğiniz zaman geri yükleyebilir veya kalıcı olarak silebilirsiniz.</div>
+            <div class="card card-pad trash-empty-card">
+              <div class="trash-empty-ico">${msIcon('delete', 42)}</div>
+              <div class="trash-empty-title">${state.trashSearch ? 'Eşleşen silinmiş öğe bulunamadı' : 'Çöp kutusu boş'}</div>
+              <div class="trash-empty-sub">${state.trashSearch ? 'Arama teriminizi değiştirip tekrar deneyin.' : 'Silinen yayınlar, sayfalar, dosyalar ve yorumlar burada saklanır. İstediğiniz zaman geri yükleyebilir veya kalıcı olarak silebilirsiniz.'}</div>
             </div>
           ` : items.map((it) => {
             const km = kindMeta[it.kind] || kindMeta.post;
             const key = `${it.kind}:${it.id}`;
-            const thumbHtml = (it.kind === 'media' && it.is_image && it.preview_url)
-              ? `<div class="post-thumb trash-thumb"><img src="${esc(it.preview_url)}" alt="" loading="lazy"></div>`
-              : (it.thumb ? `<div class="post-thumb trash-thumb"><img src="${esc(it.thumb)}" alt="" loading="lazy"></div>`
-                : `<div class="post-thumb trash-thumb kind-${km.cls}">${msIcon(km.ico, 20)}</div>`);
-            const sizePart = (it.kind === 'media' && it.file_size) ? `<span>•</span><span>${esc(formatBytes(it.file_size))}</span>` : '';
+            const imgSrc = (it.kind === 'media' && it.is_image && it.preview_url) ? it.preview_url : (it.thumb || '');
+            const thumbHtml = imgSrc
+              ? `<div class="post-thumb trash-thumb kind-${km.cls}"><img src="${esc(imgSrc)}" alt="" loading="lazy" onerror="this.remove()">${msIcon(km.ico, 20)}</div>`
+              : `<div class="post-thumb trash-thumb kind-${km.cls}">${msIcon(km.ico, 20)}</div>`;
+            const sizePart = (it.kind === 'media' && it.file_size) ? `<span class="trash-size-pill">${esc(formatBytes(it.file_size))}</span>` : '';
+            const cleanSub = (it.subtitle && it.subtitle !== km.label) ? it.subtitle : '';
             return `
               <div class="post-row trash-row" data-trash-key="${esc(key)}">
-                <label class="trash-chk-wrap">
-                  <input type="checkbox" class="trash-item-chk" value="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}">
-                </label>
-                ${thumbHtml}
-                <div class="post-main" style="min-width:0;">
-                  <div class="trash-title-line">
-                    <span class="trash-kind-badge kind-${km.cls}">${esc(km.label)}</span>
-                    <span class="post-row-title" style="cursor:default;">${esc(it.title || 'Başlıksız')}</span>
-                  </div>
-                  ${it.subtitle ? `<div class="trash-sub-preview">${esc(it.subtitle)}</div>` : ''}
-                  <div class="post-row-sub">
-                    ${it.meta ? `<span>${esc(it.meta)}</span><span>•</span>` : ''}
-                    <span>Silinme: ${esc(it.deleted_formatted || it.deleted_at || '')}</span>
-                    ${sizePart}
+                <div class="trash-row-top">
+                  <label class="trash-chk-wrap" title="Seç">
+                    <input type="checkbox" class="trash-item-chk" value="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}">
+                  </label>
+                  ${thumbHtml}
+                  <div class="trash-main">
+                    <div class="trash-meta-top">
+                      <span class="trash-kind-badge kind-${km.cls}">${esc(km.label)}</span>
+                      ${it.meta ? `<span class="trash-meta-txt">${esc(it.meta)}</span>` : ''}
+                      ${sizePart}
+                    </div>
+                    <div class="trash-title">${esc(it.title || 'Başlıksız')}</div>
+                    ${cleanSub ? `<div class="trash-sub-preview">${esc(cleanSub)}</div>` : ''}
+                    <div class="trash-deleted-meta">
+                      ${msIcon('schedule', 13)}
+                      <span>Silinme: ${esc(it.deleted_formatted || it.deleted_at || '—')}</span>
+                    </div>
                   </div>
                 </div>
-                <div class="post-actions trash-actions">
-                  <button type="button" class="btn-outline btn-sm" data-trash-restore="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Geri yükle">${msIcon('restore_from_trash', 15)} <span>Geri Yükle</span></button>
-                  <button type="button" class="icon-btn sm danger" data-trash-purge="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Kalıcı olarak sil">${msIcon('delete', 18)}</button>
+                <div class="trash-actions">
+                  <button type="button" class="btn-outline btn-sm trash-restore-btn" data-trash-restore="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Geri yükle">${msIcon('restore_from_trash', 15)} <span>Geri Yükle</span></button>
+                  <button type="button" class="btn-outline btn-sm danger trash-purge-btn" data-trash-purge="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Kalıcı olarak sil">${msIcon('delete', 15)} <span>Kalıcı Sil</span></button>
                 </div>
               </div>
             `;
@@ -8190,12 +8093,17 @@
 
       const searchIn = document.getElementById('trashSearchInput');
       if (searchIn) {
+        if (keepSearchFocus) {
+          searchIn.focus();
+          const endPos = searchIn.value.length;
+          try { searchIn.setSelectionRange(endPos, endPos); } catch (_) {}
+        }
         let stTimer = null;
         searchIn.oninput = () => {
           clearTimeout(stTimer);
           stTimer = setTimeout(() => {
             state.trashSearch = searchIn.value.trim();
-            renderTrashSection();
+            renderTrashSection(true);
           }, 260);
         };
       }
@@ -8203,13 +8111,29 @@
       const bulkBar = document.getElementById('trashBulkBar');
       const selCountEl = document.getElementById('trashSelCount');
       const selAllChk = document.getElementById('trashSelectAll');
+      const selAllTop = document.getElementById('trashSelectAllTop');
       const itemChks = Array.from(ws.querySelectorAll('.trash-item-chk'));
 
       const syncTrashBulk = () => {
         const n = state.selectedTrash.size;
         if (bulkBar) bulkBar.style.display = n > 0 ? 'flex' : 'none';
         if (selCountEl) selCountEl.textContent = String(n);
-        if (selAllChk) selAllChk.checked = itemChks.length > 0 && n === itemChks.length;
+        const allChecked = itemChks.length > 0 && n === itemChks.length;
+        if (selAllChk) selAllChk.checked = allChecked;
+        if (selAllTop) selAllTop.checked = allChecked;
+        itemChks.forEach((chk) => {
+          const row = chk.closest('.trash-row');
+          if (row) row.classList.toggle('selected', chk.checked);
+        });
+      };
+
+      const toggleAllTrash = (checked) => {
+        state.selectedTrash.clear();
+        itemChks.forEach((chk) => {
+          chk.checked = checked;
+          if (checked) state.selectedTrash.add(chk.value);
+        });
+        syncTrashBulk();
       };
 
       itemChks.forEach((chk) => {
@@ -8219,16 +8143,8 @@
           syncTrashBulk();
         };
       });
-      if (selAllChk) {
-        selAllChk.onchange = () => {
-          state.selectedTrash.clear();
-          itemChks.forEach((chk) => {
-            chk.checked = selAllChk.checked;
-            if (selAllChk.checked) state.selectedTrash.add(chk.value);
-          });
-          syncTrashBulk();
-        };
-      }
+      if (selAllChk) selAllChk.onchange = () => toggleAllTrash(selAllChk.checked);
+      if (selAllTop) selAllTop.onchange = () => toggleAllTrash(selAllTop.checked);
 
       const selectedPayload = () => Array.from(state.selectedTrash).map((k) => {
         const [kind, id] = k.split(':');

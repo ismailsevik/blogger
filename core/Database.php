@@ -677,7 +677,7 @@ class Database
             'meta_description' => $blogDesc,
             'adult_content' => 0,
             'lightbox_enabled' => 1,
-            'comment_who' => 'name_email',
+            'comment_who' => 'name_contact',
             'comment_moderation' => 'never',
             'comment_form_message' => '',
             'custom_404' => '',

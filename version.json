@@ -1,6 +1,6 @@
 {
-  "version": "1.0.5",
-  "build": 2026120104,
+  "version": "1.0.6",
+  "build": 2026120105,
   "released_at": "2026-12-01",
-  "notes": "Eksik Kaydet/Vazgeç ikonları tamamlandı, editör bileşen çubuğu sticky kaldırıldı, yazar izinleri tüm sol menü elemanlarını kapsayacak şekilde genişletildi, yazarların yayınlara widget eklemesi kısıtlandı, HTML editörde ikonlu Widget/Bölüm atlama menüsü, Son Etkinlik stilinde ikonlu Çöp Kutusu sekme çubuğu, Yorumlar Çöp Kutusu filtresi, yenilenen Okuma Listesi tasarımı ve yerinde Sistem Güncellemesi görünümü."
+  "notes": "Editör Yayın Ayarları paneli bileşen çubuğunun altından başlayacak şekilde düzeltildi; yorumlarda Ad Soyad ve E-posta / Web Sitesi tek seçenekte birleştirilip en az bir iletişim alanı zorunlu kılındı; Tema HTML düzenleyicisindeki Tüm Kod / Hızlı Mod alt çubuğu kaldırıldı; Dokümantasyon sayfasına 34 widget için içi boş HTML ve CSS iskeletleri eklendi; Çöp Kutusu silinen içerik kart tasarımı yenilendi; İçe Aktarım tasarımını değiştirmeden Substack (URL, .zip, .csv) desteği eklendi."
 }
