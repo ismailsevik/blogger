@@ -141,13 +141,23 @@ class BloggerTemplateEngine
 
         // 6. Replace <b:include ... name='all-head-content'/> & <b:include ... name='google-analytics'/>
         $favicon = Blog::setting($blog, 'favicon', '');
-        $currentUrl = Helpers::fullUrl($_SERVER['REQUEST_URI'] ?? '/');
+        $currentUrl = !empty($ctx['canonicalUrl'])
+            ? (string)$ctx['canonicalUrl']
+            : Helpers::fullUrl($_SERVER['REQUEST_URI'] ?? '/');
         $aiMetaTag = Blog::setting($blog, 'ai_bot_block', 0) ? '<meta name="robots" content="noai, noimageai">' . "\n" : '';
+        $bridgeHtmlFix = '';
+        if (defined('BLOGGER_BRIDGE_ROUTE') && ($viewMode === 'post' || $viewMode === 'page') && !empty($ctx['singlePost'])) {
+            $canonicalRelHtml = Helpers::postUrl($blog, $ctx['singlePost']);
+            if (preg_match('/\.html$/i', $canonicalRelHtml)) {
+                $bridgeHtmlFix = '<script>(function(){try{var p=' . json_encode($canonicalRelHtml, JSON_UNESCAPED_SLASHES) . ';if(history&&history.replaceState&&location.pathname!==p){history.replaceState(null,"",p+(location.search||"")+(location.hash||""));}}catch(e){}})();</script>' . "\n";
+            }
+        }
         $headMeta = '<meta charset="UTF-8">' . "\n"
             . '<meta name="viewport" content="width=device-width, initial-scale=1.0">' . "\n"
             . ($metaDesc !== '' ? '<meta name="description" content="' . Helpers::e(self::cut(strip_tags($metaDesc), 160)) . '">' . "\n" : '')
             . $aiMetaTag
             . '<link rel="canonical" href="' . Helpers::e($currentUrl) . '">' . "\n"
+            . $bridgeHtmlFix
             . '<link rel="alternate" type="application/atom+xml" title="' . Helpers::e($blog['title']) . ' - Atom" href="' . Helpers::e(Helpers::blogUrl($blog, 'feeds/posts/default')) . '">' . "\n"
             . '<link rel="alternate" type="application/rss+xml" title="' . Helpers::e($blog['title']) . ' - RSS" href="' . Helpers::e(Helpers::rssUrl($blog)) . '">' . "\n"
             . ($favicon !== '' ? '<link rel="icon" href="' . Helpers::e($favicon) . '">' . "\n" : '')
@@ -2896,7 +2906,9 @@ class BloggerTemplateEngine
         $metaDesc = (string)($ctx['metaDesc'] ?? '');
         $homeUrl = Helpers::blogUrl($blog);
         $fullHomeUrl = Helpers::fullUrl($homeUrl);
-        $currentUrl = Helpers::fullUrl($_SERVER['REQUEST_URI'] ?? '/');
+        $currentUrl = !empty($ctx['canonicalUrl'])
+            ? (string)$ctx['canonicalUrl']
+            : Helpers::fullUrl($_SERVER['REQUEST_URI'] ?? '/');
         $searchUrl = Helpers::fullUrl(Helpers::blogUrl($blog, 'search'));
         $pageType = self::bloggerPageType($viewMode);
         $searchLabel = ($viewMode === 'label') ? trim((string)($_GET['label'] ?? (preg_match('#/(?:search/label|kategori)/([^/?]+)#', $_SERVER['REQUEST_URI'] ?? '', $lm) ? rawurldecode($lm[1]) : ''))) : '';

@@ -628,17 +628,39 @@
     }
   }
 
-  // Insert Image Modal (Upload + Custom Name + URL + Media Gallery with Rename)
+  const splitFileName = (name) => {
+    const raw = String(name || '').trim();
+    const dot = raw.lastIndexOf('.');
+    if (dot > 0 && dot < raw.length - 1) {
+      return { base: raw.slice(0, dot), ext: raw.slice(dot).toLowerCase() };
+    }
+    return { base: raw || 'dosya', ext: '' };
+  };
+
+  const formatFileSize = (bytes) => {
+    const b = Number(bytes) || 0;
+    if (b < 1024) return b + ' B';
+    if (b < 1024 * 1024) return (b / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+    return (b / (1024 * 1024)).toFixed(2).replace(/\.00$/, '') + ' MB';
+  };
+
+  // Insert Image Modal (Upload + Pre-Save Rename + URL + Media Gallery with Rename)
   document.getElementById('insertImgBtn').onclick = async () => {
     saveSelection();
     openModal('Resim Ekle', `
       <div class="ed-field">
         <label>Cihazdan Yükle</label>
         <input type="file" id="imgFileUpload" accept="image/*">
-      </div>
-      <div class="ed-field">
-        <label>Özel Dosya Adı — İsteğe bağlı</label>
-        <input type="text" id="imgCustomName" placeholder="orn-kapak-gorseli">
+        <div class="ed-file-rename-box" id="imgRenameBox" style="display:none;">
+          <img id="imgFilePrev" class="ed-file-thumb" src="" alt="">
+          <div class="ed-file-rename-col">
+            <label for="imgCustomName">Kaydedilecek Dosya Adı <span class="ed-file-meta-size" id="imgFileSize"></span></label>
+            <div class="ed-file-rename-row">
+              <input type="text" id="imgCustomName" placeholder="orn-kapak-gorseli">
+              <span class="ed-file-ext-pill" id="imgExtPill">.png</span>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="ed-field">
         <label>veya Resim URL'si</label>
@@ -652,6 +674,26 @@
       <div class="ed-gallery-grid" id="edGalleryGrid"><small>Yükleniyor...</small></div>
     `, `<button class="ed-btn-outline" id="mCancel">İptal</button><button class="ed-btn-orange" id="mInsertImg">Resmi Ekle</button>`);
     document.getElementById('mCancel').onclick = closeModal;
+
+    const imgFileEl = document.getElementById('imgFileUpload');
+    if (imgFileEl) {
+      imgFileEl.onchange = () => {
+        const f = imgFileEl.files && imgFileEl.files[0];
+        const box = document.getElementById('imgRenameBox');
+        if (!f || !box) { if (box) box.style.display = 'none'; return; }
+        const parts = splitFileName(f.name);
+        const nameIn = document.getElementById('imgCustomName');
+        const extEl = document.getElementById('imgExtPill');
+        const szEl = document.getElementById('imgFileSize');
+        const prevEl = document.getElementById('imgFilePrev');
+        if (nameIn) nameIn.value = parts.base;
+        if (extEl) extEl.textContent = parts.ext || '';
+        if (szEl) szEl.textContent = '· ' + formatFileSize(f.size);
+        if (prevEl) prevEl.src = URL.createObjectURL(f);
+        box.style.display = 'flex';
+        if (nameIn) { nameIn.focus(); nameIn.select(); }
+      };
+    }
 
     const insertImageHtml = (src, alt = '') => {
       const html = `<p><img src="${src.replace(/"/g, '&quot;')}" alt="${alt.replace(/"/g, '&quot;')}"></p>`;
@@ -733,10 +775,15 @@
         <div class="ed-field">
           <label>Cihazdan Video Yükle · MP4, WebM</label>
           <input type="file" id="vidFileUpload" accept="video/mp4,video/webm,.mp4,.webm">
-        </div>
-        <div class="ed-field">
-          <label>Özel Dosya Adı — İsteğe bağlı</label>
-          <input type="text" id="vidCustomName" placeholder="orn-tanitim-videosu">
+          <div class="ed-file-rename-box" id="vidRenameBox" style="display:none;">
+            <div class="ed-file-rename-col">
+              <label for="vidCustomName">Kaydedilecek Dosya Adı <span class="ed-file-meta-size" id="vidFileSize"></span></label>
+              <div class="ed-file-rename-row">
+                <input type="text" id="vidCustomName" placeholder="orn-tanitim-videosu">
+                <span class="ed-file-ext-pill" id="vidExtPill">.mp4</span>
+              </div>
+            </div>
+          </div>
         </div>
         <div style="font-size:12.5px;color:#5f6368;margin-top:8px;">Yüklenen Videolar — Eklemek için tıklayın veya adını değiştirin:</div>
         <div class="ed-gallery-grid" id="edVideoGrid"><small>Yükleniyor...</small></div>
@@ -764,6 +811,24 @@
     const pUrl = document.getElementById('vidPaneUrl');
     tUp.onclick = () => { vidTab = 'upload'; tUp.classList.add('active'); tUrl.classList.remove('active'); pUp.style.display = 'block'; pUrl.style.display = 'none'; };
     tUrl.onclick = () => { vidTab = 'url'; tUrl.classList.add('active'); tUp.classList.remove('active'); pUrl.style.display = 'block'; pUp.style.display = 'none'; };
+
+    const vidFileEl = document.getElementById('vidFileUpload');
+    if (vidFileEl) {
+      vidFileEl.onchange = () => {
+        const f = vidFileEl.files && vidFileEl.files[0];
+        const box = document.getElementById('vidRenameBox');
+        if (!f || !box) { if (box) box.style.display = 'none'; return; }
+        const parts = splitFileName(f.name);
+        const nameIn = document.getElementById('vidCustomName');
+        const extEl = document.getElementById('vidExtPill');
+        const szEl = document.getElementById('vidFileSize');
+        if (nameIn) nameIn.value = parts.base;
+        if (extEl) extEl.textContent = parts.ext || '';
+        if (szEl) szEl.textContent = '· ' + formatFileSize(f.size);
+        box.style.display = 'flex';
+        if (nameIn) { nameIn.focus(); nameIn.select(); }
+      };
+    }
 
     const ytUrlIn = document.getElementById('ytUrl');
     const ytThumbPrev = document.getElementById('ytThumbPreview');
@@ -868,6 +933,138 @@
       }
     };
   };
+
+  // Insert File Modal (Upload PDF/DOC/MP3/ZIP + Pre-Save Rename + File Gallery)
+  const insertFileBtn = document.getElementById('insertFileBtn');
+  if (insertFileBtn) {
+    insertFileBtn.onclick = () => {
+      saveSelection();
+      openModal('Dosya Ekle', `
+        <div class="ed-field">
+          <label>Cihazdan Dosya Yükle · PDF, DOC, XLS, TXT, MP3, WAV, ZIP</label>
+          <input type="file" id="docFileUpload" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.mp3,.wav,.ogg,.m4a,.zip">
+          <div class="ed-file-rename-box" id="docRenameBox" style="display:none;">
+            <div class="ed-file-rename-col">
+              <label for="docCustomName">Kaydedilecek Dosya Adı <span class="ed-file-meta-size" id="docFileSize"></span></label>
+              <div class="ed-file-rename-row">
+                <input type="text" id="docCustomName" placeholder="orn-dokuman">
+                <span class="ed-file-ext-pill" id="docExtPill">.pdf</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ed-field">
+          <label>Görünür Bağlantı Metni — İsteğe bağlı</label>
+          <input type="text" id="docLabelInput" placeholder="Boş bırakılırsa dosya adı kullanılır">
+        </div>
+        <div class="ed-field">
+          <label>veya Dosya URL'si</label>
+          <input type="url" id="docUrlInput" placeholder="https://...">
+        </div>
+        <div style="font-size:12.5px;color:#5f6368;margin-top:8px;">Yüklenen Dosyalar — Eklemek için tıklayın veya adını değiştirin:</div>
+        <div class="ed-file-gallery" id="edFileGallery"><small>Yükleniyor...</small></div>
+      `, `<button class="ed-btn-outline" id="mCancel">İptal</button><button class="ed-btn-orange" id="mInsertDoc">Dosyayı Ekle</button>`);
+      document.getElementById('mCancel').onclick = closeModal;
+
+      const docFileEl = document.getElementById('docFileUpload');
+      if (docFileEl) {
+        docFileEl.onchange = () => {
+          const f = docFileEl.files && docFileEl.files[0];
+          const box = document.getElementById('docRenameBox');
+          if (!f || !box) { if (box) box.style.display = 'none'; return; }
+          const parts = splitFileName(f.name);
+          const nameIn = document.getElementById('docCustomName');
+          const extEl = document.getElementById('docExtPill');
+          const szEl = document.getElementById('docFileSize');
+          if (nameIn) nameIn.value = parts.base;
+          if (extEl) extEl.textContent = parts.ext || '';
+          if (szEl) szEl.textContent = '· ' + formatFileSize(f.size);
+          box.style.display = 'flex';
+          if (nameIn) { nameIn.focus(); nameIn.select(); }
+        };
+      }
+
+      const insertDocHtml = (url, name, sizeBytes = 0) => {
+        const safeUrl = String(url || '').replace(/"/g, '&quot;');
+        const safeName = String(name || 'dosya').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+        const isAudio = /\.(mp3|wav|ogg|m4a)(\?.*)?$/i.test(url);
+        const szTxt = sizeBytes ? ` (${formatFileSize(sizeBytes)})` : '';
+        const html = isAudio
+          ? `<p><audio controls preload="metadata" src="${safeUrl}" style="width:100%;max-width:520px;"></audio></p><p><br></p>`
+          : `<p><a href="${safeUrl}" download="${safeName}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border:1px solid #dadce0;border-radius:8px;background:#f8f9fa;color:#202124;text-decoration:none;font-weight:500;">📎 ${safeName}${szTxt}</a></p><p><br></p>`;
+        closeModal();
+        if (viewMode === 'html') htmlEl.value += html;
+        else {
+          composeEl.focus();
+          restoreSelection();
+          document.execCommand('insertHTML', false, html);
+        }
+        markDirty();
+      };
+
+      const loadFileGallery = async () => {
+        const wrap = document.getElementById('edFileGallery');
+        if (!wrap) return;
+        try {
+          const res = await fetch(`${apiUrl}?action=list_media&kind=file&blog_id=${blogId}`);
+          const data = await parseJsonSafe(res);
+          if (data.ok && data.media && data.media.length) {
+            wrap.innerHTML = data.media.map((m) => {
+              const safeUrl = (m.url || '').replace(/"/g, '&quot;');
+              const safeName = (m.filename || m.original_name || 'dosya').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+              const sz = m.file_size ? formatFileSize(m.file_size) : '';
+              return `
+                <div class="ed-file-list-row">
+                  <button type="button" class="ed-file-pick-btn" data-insert-doc="${safeUrl}" data-doc-name="${safeName}" data-doc-size="${m.file_size || 0}" title="Yazıya ekle">
+                    <span class="ed-file-list-name">${safeName}</span>
+                    ${sz ? `<small>${sz}</small>` : ''}
+                  </button>
+                  <button type="button" class="ed-mini-btn" data-frename-id="${m.id}" data-cur-name="${safeName}">Ad Değiştir</button>
+                </div>`;
+            }).join('');
+            wrap.querySelectorAll('[data-insert-doc]').forEach((el) => {
+              el.onclick = () => {
+                const lbl = (document.getElementById('docLabelInput') || {}).value.trim();
+                insertDocHtml(el.dataset.insertDoc, lbl || el.dataset.docName, parseInt(el.dataset.docSize || '0', 10));
+              };
+            });
+            wrap.querySelectorAll('[data-frename-id]').forEach((btn) => {
+              btn.onclick = (e) => {
+                e.stopPropagation();
+                renameMediaItem(parseInt(btn.dataset.frenameId, 10), btn.dataset.curName, loadFileGallery);
+              };
+            });
+          } else {
+            wrap.innerHTML = '<small style="color:#888">Henüz yüklenmiş dosya yok.</small>';
+          }
+        } catch (e) {}
+      };
+      loadFileGallery();
+
+      document.getElementById('mInsertDoc').onclick = async () => {
+        const fIn = document.getElementById('docFileUpload');
+        const customName = (document.getElementById('docCustomName') || {}).value.trim();
+        const labelVal = (document.getElementById('docLabelInput') || {}).value.trim();
+        if (fIn && fIn.files && fIn.files[0]) {
+          const fd = new FormData();
+          fd.append('file', fIn.files[0]);
+          if (customName) fd.append('custom_name', customName);
+          fd.append('csrf', csrf);
+          fd.append('blog_id', blogId);
+          toast('Dosya yükleniyor...');
+          const res = await fetch(`${apiUrl}?action=upload_media&blog_id=${blogId}`, { method: 'POST', body: fd });
+          const data = await parseJsonSafe(res);
+          if (!data.ok) { toast(data.error || 'Dosya yükleme hatası'); return; }
+          insertDocHtml(data.url, labelVal || data.filename || data.name, data.file_size || fIn.files[0].size);
+        } else {
+          const url = (document.getElementById('docUrlInput') || {}).value.trim();
+          if (!url) { toast('Lütfen bir dosya seçin veya URL girin.'); return; }
+          const fallbackName = decodeURIComponent(url.split('/').pop().split('?')[0] || 'dosya');
+          insertDocHtml(url, labelVal || fallbackName, 0);
+        }
+      };
+    };
+  }
 
   // Helper: Insert HTML into active Compose or HTML mode
   function insertRichHtml(html) {
@@ -2044,9 +2241,88 @@
   if (descEl && descCountEl) {
     descEl.oninput = () => { descCountEl.textContent = descEl.value.length; markDirty(); };
   }
-  if (customSlugEl && slugPreviewEl) {
-    customSlugEl.oninput = () => { slugPreviewEl.textContent = customSlugEl.value.trim() || 'yayin-adresi'; markDirty(); };
+
+  function slugifyTr(raw) {
+    const trMap = { 'ç': 'c', 'ğ': 'g', 'ı': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u', 'Ç': 'c', 'Ğ': 'g', 'İ': 'i', 'I': 'i', 'Ö': 'o', 'Ş': 's', 'Ü': 'u' };
+    return String(raw || '')
+      .replace(/\.html$/i, '')
+      .replace(/[çğıöşüÇĞİIÖŞÜ]/g, (c) => trMap[c] || c)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'yayin-adresi';
   }
+
+  const permPrefixEl = document.getElementById('permPrefixText');
+  const permSuffixEl = document.getElementById('permSuffixText');
+  const postDateEl = document.getElementById('postDate');
+  const permPattern = body.dataset.permPattern || (postType === 'page' ? '/p/{slug}' : '/{year}/{month}/{slug}');
+  const siteOrigin = (body.dataset.siteOrigin || location.origin).replace(/\/$/, '');
+  const blogPrefix = (body.dataset.blogPrefix || '').replace(/\/$/, '');
+  const blogOrigin = (body.dataset.blogOrigin || (siteOrigin + (blogPrefix ? ('/' + blogPrefix.replace(/^\/+/, '')) : ''))).replace(/\/$/, '');
+
+  function refreshPermalinkPreview() {
+    if (!permPrefixEl || !slugPreviewEl) return;
+    const permRadio = document.querySelector('input[name="permMode"]:checked');
+    const isCustomMode = permRadio && permRadio.value === 'custom';
+    const dtStr = (postDateEl && postDateEl.value) ? postDateEl.value : '';
+    const dObj = dtStr ? new Date(dtStr) : new Date();
+    const okDate = !isNaN(dObj.getTime()) ? dObj : new Date();
+    const yyyy = String(okDate.getFullYear());
+    const mm = String(okDate.getMonth() + 1).padStart(2, '0');
+    const dd = String(okDate.getDate()).padStart(2, '0');
+    const firstCatRaw = labelsEl ? labelsEl.value.split(',').map((s) => s.trim()).filter(Boolean)[0] : '';
+    const firstCat = firstCatRaw ? slugifyTr(firstCatRaw) : 'genel';
+    let resolved = permPattern
+      .replace(/\{year\}/gi, yyyy)
+      .replace(/\{month\}/gi, mm)
+      .replace(/\{day\}/gi, dd)
+      .replace(/\{category\}/gi, firstCat)
+      .replace(/\{id\}/gi, String(postId || 1))
+      .replace(/^\/+/, '');
+
+    const basePrefix = blogOrigin;
+    if (resolved.includes('{slug}')) {
+      const idx = resolved.indexOf('{slug}');
+      const pre = resolved.slice(0, idx);
+      const suf = resolved.slice(idx + 6);
+      permPrefixEl.textContent = basePrefix + '/' + pre.replace(/^\/+/, '');
+      if (permSuffixEl) permSuffixEl.textContent = suf;
+      slugPreviewEl.style.display = '';
+      const slugVal = isCustomMode
+        ? slugifyTr(customSlugEl ? customSlugEl.value : '')
+        : slugifyTr(titleEl.value.trim() || (customSlugEl ? customSlugEl.value : '') || 'yayin-adresi');
+      slugPreviewEl.textContent = slugVal;
+    } else {
+      permPrefixEl.textContent = basePrefix + '/' + resolved.replace(/^\/+/, '');
+      if (permSuffixEl) permSuffixEl.textContent = '';
+      slugPreviewEl.style.display = 'none';
+    }
+  }
+
+  document.querySelectorAll('input[name="permMode"]').forEach((rad) => {
+    rad.onchange = () => {
+      refreshPermalinkPreview();
+      markDirty();
+    };
+  });
+  if (customSlugEl && slugPreviewEl) {
+    customSlugEl.oninput = () => {
+      const customRad = document.querySelector('input[name="permMode"][value="custom"]');
+      if (customRad && !customRad.checked && customSlugEl.value.trim() !== '') {
+        customRad.checked = true;
+      }
+      refreshPermalinkPreview();
+      markDirty();
+    };
+  }
+  if (postDateEl) {
+    postDateEl.addEventListener('input', () => { refreshPermalinkPreview(); markDirty(); });
+  }
+  if (labelsEl) {
+    labelsEl.addEventListener('input', refreshPermalinkPreview);
+  }
+  titleEl.addEventListener('input', refreshPermalinkPreview);
+  refreshPermalinkPreview();
 
   // Dirty tracking & Autosave
   let autoSaveTimer = null;
@@ -2101,6 +2377,7 @@
       isDirty = false;
       if (customSlugEl) customSlugEl.value = data.post.slug;
       if (slugPreviewEl) slugPreviewEl.textContent = data.post.slug;
+      refreshPermalinkPreview();
       saveStateEl.textContent = currentStatus === 'published' ? 'Yayınlandı' : (currentStatus === 'unlisted' ? 'Liste Dışı' : (currentStatus === 'scheduled' ? 'Planlandı' : 'Kaydedildi'));
       syncPublishBtnLabel();
 
@@ -2114,11 +2391,8 @@
         }
       }
 
-      // Update URL cleanly using post/page slug
-      const slugEnc = encodeURIComponent(data.post.slug || String(postId));
-      const newUrl = postType === 'page'
-        ? `${adminBase}/editor/page/${slugEnc}`
-        : `${adminBase}/editor/${slugEnc}`;
+      // Keep editor URL clean & 404-proof on all servers without creating per-post folders
+      const newUrl = `${adminBase}/editor/?id=${postId}`;
       history.replaceState(null, '', newUrl);
 
       if (!silent) {

@@ -276,7 +276,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $blogId = (int)($_POST['blog_id'] ?? $_GET['blog_id'] ?? $_REQUEST['blog_id'] ?? 0);
-$blog = $blogId > 0 ? Blog::getBlogById($blogId) : Blog::getPrimaryBlog();
+$blog = $blogId > 0 ? Blog::getBlogById($blogId) : null;
+if (!$blog && !Helpers::isLocalHost()) {
+    $blog = Blog::getBlogByDomain((string)($_SERVER['HTTP_HOST'] ?? ''));
+    if ($blog) {
+        Helpers::setDomainMatchedBlogId((int)$blog['id']);
+    }
+}
 if (!$blog) {
     $blog = Blog::getPrimaryBlog();
 }
@@ -321,6 +327,7 @@ switch ($action) {
             'blog_url' => Helpers::blogUrl($blog),
             'admin_base' => Helpers::blogAdminBase($blog),
             'base_url' => Helpers::baseUrl(),
+            'pretty_urls_active' => Helpers::usePrettyUrls($blog),
             'blogs' => $blogs,
             'pending_comments' => $pendingComments,
             'themes' => array_values(Themes::catalog()),
@@ -378,7 +385,6 @@ switch ($action) {
             'limit' => 200
         ]);
         foreach ($posts as &$p) {
-            @RouteSync::ensurePostBridges($blog, $p);
             $p['url'] = Helpers::postUrl($blog, $p);
             $p['date_formatted'] = Helpers::formatDateTr($p['published_at'], true);
             $p['thumb'] = $p['featured_image'] ?: Helpers::extractFirstImage($p['content']);
@@ -429,8 +435,18 @@ switch ($action) {
             $status = 'scheduled';
         }
 
-        $slug = Helpers::slugify($customPerm && $slugInput !== '' ? $slugInput : ($title ?: 'basliksiz'));
-        if (in_array($slug, ['yeni', 'yeni-sayfa', 'new', 'new-page', 'page'], true)) {
+        $cleanSlugInput = preg_replace('/\.html$/i', '', trim($slugInput, " \t\n\r/"));
+        $existingPost = $id > 0 ? Blog::getPostById($id) : null;
+        if ($customPerm && $cleanSlugInput !== '') {
+            $slug = Helpers::slugify($cleanSlugInput);
+        } elseif ($title !== '') {
+            $slug = Helpers::slugify($title);
+        } elseif ($existingPost && !empty($existingPost['slug'])) {
+            $slug = (string)$existingPost['slug'];
+        } else {
+            $slug = Helpers::slugify('basliksiz');
+        }
+        if (in_array($slug, ['yeni', 'yeni-sayfa', 'new', 'new-page', 'page', 'p', 'sayfa', 'post', 'admin', 'assets', 'uploads', 'core', 'data', 'templates', 'install', 'documentation', 'search', 'kategori', 'feeds', 'subscribe', 'rss', 'feed'], true) || preg_match('/^\d{4}$/', $slug)) {
             $slug .= '-1';
         }
         // Ensure unique slug per blog & type
@@ -1549,6 +1565,7 @@ switch ($action) {
                 'permalink_custom_pattern' => 'settings_urls',
                 'page_permalink_structure' => 'settings_urls',
                 'page_permalink_custom_pattern' => 'settings_urls',
+                'canonical_domain' => 'settings_urls',
                 'pretty_urls' => 'settings_urls',
                 'rss_custom_path' => 'settings_urls',
                 'feed_mode' => 'settings_urls',
@@ -1609,24 +1626,85 @@ switch ($action) {
             }
         }
 
+        // Validate & normalize permalink structures and custom patterns
+        $allowedPostPerm = ['blogger_clean', 'blogger', 'ymd_clean', 'ymd', 'slug', 'slug_html', 'post_id', 'custom'];
+        $allowedPagePerm = ['blogger', 'p_clean', 'sayfa_clean', 'root_html', 'root_clean', 'custom'];
+        if (isset($incomingSettings['permalink_structure'])) {
+            $ps = (string)$incomingSettings['permalink_structure'];
+            $incomingSettings['permalink_structure'] = in_array($ps, $allowedPostPerm, true) ? $ps : 'blogger_clean';
+        }
+        if (isset($incomingSettings['page_permalink_structure'])) {
+            $pps = (string)$incomingSettings['page_permalink_structure'];
+            $incomingSettings['page_permalink_structure'] = in_array($pps, $allowedPagePerm, true) ? $pps : 'p_clean';
+        }
+        if (isset($incomingSettings['permalink_custom_pattern'])) {
+            $rawPat = (string)$incomingSettings['permalink_custom_pattern'];
+            $err = Helpers::validatePermalinkPattern($rawPat, false);
+            if ($err !== null && (($incomingSettings['permalink_structure'] ?? ($blog['settings_arr']['permalink_structure'] ?? '')) === 'custom')) {
+                jsonOut(['ok' => false, 'error' => $err], 400);
+            }
+            $incomingSettings['permalink_custom_pattern'] = Helpers::sanitizePermalinkPattern($rawPat, '/{year}/{month}/{slug}', false);
+        }
+        if (isset($incomingSettings['page_permalink_custom_pattern'])) {
+            $rawPgPat = (string)$incomingSettings['page_permalink_custom_pattern'];
+            $err = Helpers::validatePermalinkPattern($rawPgPat, true);
+            if ($err !== null && (($incomingSettings['page_permalink_structure'] ?? ($blog['settings_arr']['page_permalink_structure'] ?? '')) === 'custom')) {
+                jsonOut(['ok' => false, 'error' => $err], 400);
+            }
+            $incomingSettings['page_permalink_custom_pattern'] = Helpers::sanitizePermalinkPattern($rawPgPat, '/p/{slug}', true);
+        }
+
+        // Validate & normalize blog hosting domain / subdomain
+        if (isset($incomingSettings['canonical_domain'])) {
+            $rawDom = trim((string)$incomingSettings['canonical_domain']);
+            if ($rawDom === '') {
+                $incomingSettings['canonical_domain'] = '';
+            } else {
+                $normDom = Helpers::normalizeHost($rawDom);
+                if ($normDom === '') {
+                    jsonOut(['ok' => false, 'error' => 'Geçerli bir alan adı veya subdomain girin (ör. ismailsevik.com veya blog.ismailsevik.com).'], 400);
+                }
+                $existingOwner = Blog::getBlogByDomain($normDom);
+                if ($existingOwner && (int)$existingOwner['id'] !== $blogId) {
+                    jsonOut(['ok' => false, 'error' => 'Bu alan adı başka bir blogda kullanılıyor: ' . $existingOwner['title']], 400);
+                }
+                $incomingSettings['canonical_domain'] = $normDom;
+            }
+        }
+        unset($incomingSettings['domain_redirect_mode'], $incomingSettings['domain_redirect_subdomains']);
+
+        if (isset($incomingSettings['pretty_urls'])) {
+            $pu = (string)$incomingSettings['pretty_urls'];
+            if (!in_array($pu, ['auto', 'force', 'query', 'on'], true)) {
+                $pu = 'auto';
+            }
+            $incomingSettings['pretty_urls'] = ($pu === 'on') ? 'auto' : $pu;
+        }
+
         $mergedSettings = array_merge($blog['settings_arr'], $incomingSettings);
+        unset($mergedSettings['domain_redirect_mode'], $mergedSettings['domain_redirect_subdomains']);
         $pdo->prepare("UPDATE blogs SET slug = ?, title = ?, description = ?, language = ?, settings = ? WHERE id = ?")
             ->execute([$newSlug, $title, $desc, $lang, jsonEncodeSafe($mergedSettings), $blogId]);
         $updatedBlog = Blog::getBlogById($blogId);
-        @RouteSync::syncBlog($updatedBlog);
+        Helpers::applyHttpsPolicy($updatedBlog, false);
+        $cleanedBridges = 0;
+        @RouteSync::syncBlog($updatedBlog, $cleanedBridges);
         jsonOut([
             'ok' => true,
             'blog' => lightweightBlog($updatedBlog, $user),
             'author_permissions' => Blog::authorPermissions($updatedBlog),
             'slug_changed' => $slugChanged,
             'admin_base' => Helpers::blogAdminBase($updatedBlog),
-            'blog_url' => Helpers::blogUrl($updatedBlog)
+            'blog_url' => Helpers::blogUrl($updatedBlog),
+            'base_url' => Helpers::baseUrl(),
+            'pretty_urls_active' => Helpers::usePrettyUrls($updatedBlog),
+            'cleaned_bridges' => $cleanedBridges
         ]);
 
     case 'sync_routes':
         $requirePerm('settings_urls');
-        $count = RouteSync::syncAllBlogs();
-        jsonOut(['ok' => true, 'created' => $count]);
+        $stats = RouteSync::syncAllBlogsWithStats();
+        jsonOut(['ok' => true, 'created' => $stats['created'], 'cleaned' => $stats['cleaned']]);
 
     // ================= USERS / PERMISSIONS =================
     case 'list_users':
@@ -2132,9 +2210,14 @@ switch ($action) {
             jsonOut(['ok' => false, 'error' => 'Dosya boyutu çok büyük (Maks 10 MB).'], 400);
         }
         $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-        $allowedExt = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico', 'mp4', 'webm'];
+        $allowedExt = [
+            'jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'ico',
+            'mp4', 'webm',
+            'mp3', 'wav', 'ogg', 'm4a',
+            'pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'csv', 'zip'
+        ];
         if (!in_array($ext, $allowedExt, true)) {
-            jsonOut(['ok' => false, 'error' => 'Desteklenmeyen dosya türü.'], 400);
+            jsonOut(['ok' => false, 'error' => 'Desteklenmeyen dosya türü: .' . $ext], 400);
         }
         $finfo = function_exists('finfo_open') ? finfo_open(FILEINFO_MIME_TYPE) : null;
         $mime = $finfo ? finfo_file($finfo, $file['tmp_name']) : ($file['type'] ?: 'application/octet-stream');
@@ -2147,10 +2230,15 @@ switch ($action) {
         }
         $customNameRaw = trim((string)($_POST['custom_name'] ?? ''));
         if ($customNameRaw !== '') {
-            $basePart = pathinfo($customNameRaw, PATHINFO_FILENAME);
-            $slugName = Helpers::slugify($basePart);
-            if ($slugName === '' || $slugName === 'yayin') {
-                $slugName = 'medya-' . date('YmdHis');
+            $basePart = $customNameRaw;
+            if ($ext !== '' && preg_match('/\.' . preg_quote($ext, '/') . '$/i', $basePart)) {
+                $basePart = substr($basePart, 0, -(strlen($ext) + 1));
+            }
+            $basePart = trim($basePart);
+            $hasChars = preg_replace('/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ]+/u', '', $basePart) !== '';
+            $slugName = $hasChars ? Helpers::slugify($basePart) : '';
+            if ($slugName === '') {
+                $slugName = 'dosya-' . date('YmdHis');
             }
             $safeName = $slugName . '.' . $ext;
             $n = 2;
@@ -2170,7 +2258,15 @@ switch ($action) {
         $pdo->prepare("INSERT INTO media (blog_id, user_id, filename, original_name, mime_type, file_size, url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([$blogId, (int)$user['id'], $safeName, $displayName, $mime, (int)$file['size'], $url, date('Y-m-d H:i:s')]);
         $newMediaId = (int)$pdo->lastInsertId();
-        jsonOut(['ok' => true, 'id' => $newMediaId, 'url' => $url, 'filename' => $safeName, 'name' => $displayName, 'mime_type' => $mime]);
+        jsonOut([
+            'ok' => true,
+            'id' => $newMediaId,
+            'url' => $url,
+            'filename' => $safeName,
+            'name' => $displayName,
+            'mime_type' => $mime,
+            'file_size' => (int)$file['size'],
+        ]);
 
     case 'rename_media':
         $mid = (int)($_POST['id'] ?? 0);
@@ -2187,11 +2283,13 @@ switch ($action) {
         $oldUrl = (string)$row['url'];
         $oldFilename = (string)$row['filename'];
         $ext = strtolower(pathinfo($oldFilename, PATHINFO_EXTENSION));
-        $basePart = pathinfo($newNameRaw, PATHINFO_FILENAME);
-        if ($basePart === '') {
-            $basePart = $newNameRaw;
+        $basePart = $newNameRaw;
+        if ($ext !== '' && preg_match('/\.' . preg_quote($ext, '/') . '$/i', $basePart)) {
+            $basePart = substr($basePart, 0, -(strlen($ext) + 1));
         }
-        $slugName = Helpers::slugify($basePart);
+        $basePart = trim($basePart);
+        $hasChars = preg_replace('/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ]+/u', '', $basePart) !== '';
+        $slugName = $hasChars ? Helpers::slugify($basePart) : '';
         if ($slugName === '') {
             jsonOut(['ok' => false, 'error' => 'Geçerli bir dosya adı girin.'], 400);
         }
@@ -2275,7 +2373,9 @@ switch ($action) {
         if ($kind === 'video') {
             $sql .= " AND (mime_type LIKE 'video/%' OR filename LIKE '%.mp4' OR filename LIKE '%.webm')";
         } elseif ($kind === 'image') {
-            $sql .= " AND (mime_type LIKE 'image/%' OR (filename NOT LIKE '%.mp4' AND filename NOT LIKE '%.webm'))";
+            $sql .= " AND (mime_type LIKE 'image/%' OR filename LIKE '%.jpg' OR filename LIKE '%.jpeg' OR filename LIKE '%.png' OR filename LIKE '%.gif' OR filename LIKE '%.webp' OR filename LIKE '%.svg' OR filename LIKE '%.ico')";
+        } elseif ($kind === 'file') {
+            $sql .= " AND mime_type NOT LIKE 'image/%' AND mime_type NOT LIKE 'video/%' AND filename NOT LIKE '%.jpg' AND filename NOT LIKE '%.jpeg' AND filename NOT LIKE '%.png' AND filename NOT LIKE '%.gif' AND filename NOT LIKE '%.webp' AND filename NOT LIKE '%.svg' AND filename NOT LIKE '%.ico' AND filename NOT LIKE '%.mp4' AND filename NOT LIKE '%.webm'";
         }
         $sql .= " ORDER BY id DESC LIMIT 100";
         $stmt = $pdo->prepare($sql);

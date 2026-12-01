@@ -2,6 +2,7 @@ Options -Indexes
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
+    RewriteRule .* - [E=BLOGGER_REWRITE:1]
 
     # Block direct HTTP access to database, config, templates, and core source files
     RewriteRule ^data/ - [F,L]
@@ -20,11 +21,15 @@ Options -Indexes
     RewriteRule ^install/?$ install.php [QSA,L]
     RewriteRule ^documentation/?$ index.php [QSA,L]
 
-    # Allow existing static files (assets, uploads)
-    RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteCond %{REQUEST_FILENAME} !-d
+    # Route blog .html permalinks directly to index.php (bypasses static redirect stubs on Apache/LiteSpeed)
+    RewriteCond %{REQUEST_URI} !(?:^|/)(?:assets|uploads|admin|core|data|templates)/ [NC]
+    RewriteRule \.html$ index.php [QSA,L]
 
-    # Route everything else to index.php
+    # Allow existing static files and real directories containing index.php (assets, uploads, admin)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME}/index.php !-f
+
+    # Route everything else (all post/page/category/archive permalinks) to index.php
     RewriteRule ^(.*)$ index.php [QSA,L]
 </IfModule>
 

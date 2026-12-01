@@ -1,6 +1,6 @@
 {
-  "version": "1.0.1",
-  "build": 2026112803,
-  "released_at": "2026-11-28",
-  "notes": "Yorumlar sayfası Yayınlananlar/Engellenenler/Yorumcu Engelle araç çubuğu kaydırmasız tek satır düzeni ve GitHub ZIP indirme düzeltmesi."
+  "version": "1.0.2",
+  "build": 2026120101,
+  "released_at": "2026-12-01",
+  "notes": "Kalıcı bağlantı yapılandırması ve .html uzantı desteği, ana domain/subdomain barındırma ayarı, SSL/HTTPS yerel geliştirme ve proxy düzeltmeleri."
 }

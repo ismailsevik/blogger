@@ -104,7 +104,18 @@ if ($needsSetup) {
 }
 
 @RouteSync::ensureSynced();
-Helpers::applyHttpsPolicy(Blog::getPrimaryBlog(), true);
+$reqBlogId = (int)($_GET['blog_id'] ?? 0);
+$policyBlog = $reqBlogId > 0 ? Blog::getBlogById($reqBlogId) : null;
+if (!$policyBlog && !Helpers::isLocalHost()) {
+    $policyBlog = Blog::getBlogByDomain((string)($_SERVER['HTTP_HOST'] ?? ''));
+    if ($policyBlog) {
+        Helpers::setDomainMatchedBlogId((int)$policyBlog['id']);
+    }
+}
+if (!$policyBlog) {
+    $policyBlog = Blog::getPrimaryBlog();
+}
+Helpers::applyHttpsPolicy($policyBlog, true);
 
 // Handle logout
 if (isset($_GET['logout'])) {
@@ -621,7 +632,7 @@ if (!$user || $authView === 'invite'):
 <?php exit; endif;
 
 $activeBlogId = (int)($_GET['blog_id'] ?? 0);
-$activeBlog = $activeBlogId > 0 ? Blog::getBlogById($activeBlogId) : Blog::getPrimaryBlog();
+$activeBlog = $activeBlogId > 0 ? Blog::getBlogById($activeBlogId) : $policyBlog;
 if (!$activeBlog) $activeBlog = Blog::getPrimaryBlog();
 $activeBlogId = (int)$activeBlog['id'];
 $adminBase = Helpers::blogAdminBase($activeBlog);

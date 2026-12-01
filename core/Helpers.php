@@ -6,23 +6,72 @@
 class Helpers
 {
     private static bool $forceHttpsUrls = false;
+    private static string $canonicalHost = '';
+    private static int $domainMatchedBlogId = 0;
+
+    public static function setDomainMatchedBlogId(int $blogId): void
+    {
+        self::$domainMatchedBlogId = max(0, $blogId);
+    }
+
+    public static function isBlogMatchedByDomain(?array $blog): bool
+    {
+        return $blog !== null
+            && self::$domainMatchedBlogId > 0
+            && (int)($blog['id'] ?? 0) === self::$domainMatchedBlogId;
+    }
 
     public static function isHttps(): bool
     {
         if (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off') {
             return true;
         }
+        if (strtolower((string)($_SERVER['REQUEST_SCHEME'] ?? '')) === 'https') {
+            return true;
+        }
         if ((int)($_SERVER['SERVER_PORT'] ?? 80) === 443) {
             return true;
         }
-        if (strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https') {
+        $xfp = strtolower(trim((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')));
+        if ($xfp !== '') {
+            $firstProto = trim(explode(',', $xfp)[0]);
+            if ($firstProto === 'https') {
+                return true;
+            }
+        }
+        if (strtolower((string)($_SERVER['HTTP_X_FORWARDED_SCHEME'] ?? '')) === 'https') {
             return true;
         }
         if (strtolower((string)($_SERVER['HTTP_X_FORWARDED_SSL'] ?? '')) === 'on') {
             return true;
         }
+        if (strtolower((string)($_SERVER['HTTP_FRONT_END_HTTPS'] ?? '')) === 'on') {
+            return true;
+        }
+        if (strtolower((string)($_SERVER['HTTP_X_URL_SCHEME'] ?? '')) === 'https') {
+            return true;
+        }
         $cfVis = (string)($_SERVER['HTTP_CF_VISITOR'] ?? '');
         if ($cfVis !== '' && stripos($cfVis, '"https"') !== false) {
+            return true;
+        }
+        $forwarded = (string)($_SERVER['HTTP_FORWARDED'] ?? '');
+        if ($forwarded !== '' && preg_match('/proto=https\b/i', $forwarded)) {
+            return true;
+        }
+        return false;
+    }
+
+    public static function isIpOrLocalHost(string $host): bool
+    {
+        $h = strtolower(trim(preg_replace('/:\d+$/', '', $host)));
+        if ($h === '' || $h === 'localhost' || $h === '127.0.0.1' || $h === '0.0.0.0' || $h === '::1' || $h === '[::1]') {
+            return true;
+        }
+        if (strpos($h, '192.168.') === 0 || strpos($h, '10.') === 0) {
+            return true;
+        }
+        if (filter_var(trim($h, '[]'), FILTER_VALIDATE_IP) !== false) {
             return true;
         }
         return false;
@@ -30,12 +79,35 @@ class Helpers
 
     public static function isLocalHost(): bool
     {
-        $host = strtolower(preg_replace('/:\d+$/', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost')));
-        return $host === 'localhost'
-            || $host === '127.0.0.1'
-            || $host === '::1'
-            || strpos($host, '192.168.') === 0
-            || strpos($host, '10.') === 0;
+        return self::isIpOrLocalHost((string)($_SERVER['HTTP_HOST'] ?? 'localhost'));
+    }
+
+    public static function normalizeHost(string $raw): string
+    {
+        $raw = trim($raw);
+        if ($raw === '') {
+            return '';
+        }
+        if (preg_match('#^https?://#i', $raw)) {
+            $parsedHost = (string)(parse_url($raw, PHP_URL_HOST) ?? '');
+            $parsedPort = parse_url($raw, PHP_URL_PORT);
+            $raw = $parsedHost . ($parsedPort && !in_array((int)$parsedPort, [80, 443], true) ? (':' . (int)$parsedPort) : '');
+        } else {
+            $raw = preg_replace('#[/?\#].*$#', '', $raw);
+        }
+        $raw = strtolower(trim($raw, " \t\n\r\0\x0B."));
+        if ($raw === '' || !preg_match('/^[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?)*(?::\d{1,5})?$/i', $raw)) {
+            return '';
+        }
+        return $raw;
+    }
+
+    public static function effectiveHost(): string
+    {
+        if (self::$canonicalHost !== '' && (PHP_SAPI === 'cli' || !self::isLocalHost())) {
+            return self::$canonicalHost;
+        }
+        return (string)($_SERVER['HTTP_HOST'] ?? 'localhost');
     }
 
     public static function applyHttpsPolicy(?array $blog, bool $allowRedirect = true): void
@@ -47,16 +119,24 @@ class Helpers
         $httpsEnabled = !empty($s['https_enabled']);
         $httpsRedirect = !empty($s['https_redirect']);
         $httpsHsts = !empty($s['https_hsts']);
-        self::$forceHttpsUrls = $httpsEnabled || $httpsRedirect;
+        $isLocal = self::isLocalHost();
+
+        self::$forceHttpsUrls = !$isLocal && ($httpsEnabled || $httpsRedirect);
+
+        $canonicalDomain = self::normalizeHost((string)($s['canonical_domain'] ?? ''));
+        self::$canonicalHost = ($canonicalDomain !== '' && !self::isIpOrLocalHost($canonicalDomain))
+            ? $canonicalDomain
+            : '';
 
         if (PHP_SAPI === 'cli') {
             return;
         }
+
         $onHttps = self::isHttps();
-        $bypass = !empty($_GET['no_https_redirect']);
+        $bypassHttps = !empty($_GET['no_https_redirect']);
         $method = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
 
-        if ($allowRedirect && $httpsRedirect && !$onHttps && !$bypass && in_array($method, ['GET', 'HEAD'], true)) {
+        if ($allowRedirect && !$isLocal && $httpsRedirect && !$onHttps && !$bypassHttps && in_array($method, ['GET', 'HEAD'], true)) {
             $host = (string)($_SERVER['HTTP_HOST'] ?? '');
             $uri = (string)($_SERVER['REQUEST_URI'] ?? '/');
             if ($host !== '' && !headers_sent()) {
@@ -70,7 +150,7 @@ class Helpers
                 header('Content-Security-Policy: upgrade-insecure-requests');
             }
             if ($httpsHsts) {
-                header('Strict-Transport-Security: max-age=31536000; includeSubDomains');
+                header('Strict-Transport-Security: max-age=31536000');
             }
         }
     }
@@ -78,7 +158,7 @@ class Helpers
     public static function baseUrl(): string
     {
         $scheme = (self::$forceHttpsUrls || self::isHttps()) ? 'https' : 'http';
-        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $host = self::effectiveHost();
         return $scheme . '://' . $host . self::basePath();
     }
 
@@ -117,7 +197,7 @@ class Helpers
 
         // 2. Fallback from SCRIPT_NAME
         $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/index.php')), '/');
-        $scriptDir = preg_replace('#(?:/admin(?:/(?:posts|stats|comments|earnings|pages|layout|theme|settings|reading|activity|editor(?:/.*)?|preview|api|logout))?|/install|/documentation|/kategori(?:/.*)?|/search(?:/.*)?|/feeds(?:/.*)?|/subscribe(?:/.*)?|/rss|/feed)$#', '', $scriptDir);
+        $scriptDir = preg_replace('#(?:/admin(?:/(?:posts|stats|comments|earnings|pages|layout|theme|settings|reading|activity|editor(?:/.*)?|preview|api|logout))?|/install|/documentation|/yayinlar(?:/.*)?|/kategori(?:/.*)?|/search(?:/.*)?|/feeds(?:/.*)?|/subscribe(?:/.*)?|/rss|/feed)$#', '', $scriptDir);
         return $scriptDir === '/' ? '' : $scriptDir;
     }
 
@@ -129,8 +209,8 @@ class Helpers
     public static function blogUrl(array $blog, string $path = ''): string
     {
         $base = self::basePath();
-        $isPrimary = !empty($blog['is_primary']);
-        $prefix = $isPrimary ? $base : ($base . '/' . rawurlencode($blog['slug']));
+        $isRootHosted = !empty($blog['is_primary']) || self::isBlogMatchedByDomain($blog);
+        $prefix = $isRootHosted ? $base : ($base . '/' . rawurlencode((string)$blog['slug']));
 
         $queryPart = '';
         $qPos = strpos($path, '?');
@@ -146,7 +226,7 @@ class Helpers
     public static function blogAdminBase(?array $blog = null): string
     {
         $base = self::basePath();
-        if ($blog && empty($blog['is_primary']) && !empty($blog['slug'])) {
+        if ($blog && empty($blog['is_primary']) && !self::isBlogMatchedByDomain($blog) && !empty($blog['slug'])) {
             return $base . '/' . rawurlencode($blog['slug']) . '/admin';
         }
         return $base . '/admin';
@@ -181,6 +261,57 @@ class Helpers
         return self::blogUrl($blog, ltrim(self::rssPath($blog), '/'));
     }
 
+    public static function sanitizePermalinkPattern(string $pattern, string $default, bool $isPage = false): string
+    {
+        $pat = trim($pattern);
+        if ($pat === '') {
+            return $default;
+        }
+        // Strip scheme/host if user accidentally pasted a full URL
+        if (preg_match('#^https?://[^/]+(.*)$#i', $pat, $m)) {
+            $pat = (string)$m[1];
+        }
+        // Strip query/hash & whitespace
+        $pat = preg_replace('/[?#].*$/', '', $pat);
+        $pat = preg_replace('/\s+/', '-', $pat);
+        // Normalize known placeholders case-insensitively
+        $pat = preg_replace_callback('/\{(year|month|day|slug|id|category)\}/i', function ($m) {
+            return '{' . strtolower($m[1]) . '}';
+        }, $pat);
+        // Collapse repeated slashes & normalize leading/trailing slash
+        $pat = preg_replace('#/+#', '/', '/' . trim($pat, '/'));
+        if ($pat === '/' || $pat === '') {
+            return $default;
+        }
+        // Ensure pattern contains at least {slug} or {id}
+        if (strpos($pat, '{slug}') === false && strpos($pat, '{id}') === false) {
+            $pat = rtrim($pat, '/') . '/{slug}';
+        }
+        // For pages, strip date/category placeholders that pages don't use
+        if ($isPage) {
+            $pat = str_replace(['{year}', '{month}', '{day}', '{category}'], '', $pat);
+            $pat = preg_replace('#/+#', '/', '/' . trim($pat, '/'));
+            if ($pat === '/' || (strpos($pat, '{slug}') === false && strpos($pat, '{id}') === false)) {
+                return $default;
+            }
+        }
+        return $pat;
+    }
+
+    public static function validatePermalinkPattern(string $pattern, bool $isPage = false): ?string
+    {
+        $pat = self::sanitizePermalinkPattern($pattern, $isPage ? '/p/{slug}' : '/{year}/{month}/{slug}', $isPage);
+        $firstSeg = strtolower(explode('/', ltrim($pat, '/'))[0] ?? '');
+        $reserved = ['admin', 'core', 'data', 'assets', 'uploads', 'templates', 'install', 'feeds', 'subscribe', 'search', 'kategori', 'documentation'];
+        if (in_array($firstSeg, $reserved, true)) {
+            return 'Kalıcı bağlantı şablonu sistem yoluyla başlayamaz: /' . $firstSeg;
+        }
+        if (preg_match('/[^a-zA-Z0-9\/_\.\-\{\}]/', $pat)) {
+            return 'Kalıcı bağlantı şablonunda yalnızca harf, rakam, /, -, _, . ve şablon etiketleri kullanılabilir.';
+        }
+        return null;
+    }
+
     public static function permalinkPattern(array $blog): string
     {
         $s = $blog['settings_arr'] ?? [];
@@ -201,9 +332,8 @@ class Helpers
             case 'post_id':
                 return '/post/{id}';
             case 'custom':
-                $pat = trim((string)($s['permalink_custom_pattern'] ?? '/{year}/{month}/{slug}'));
-                $pat = '/' . trim($pat, " \t\n\r/");
-                return $pat === '/' ? '/{year}/{month}/{slug}' : $pat;
+                $raw = (string)($s['permalink_custom_pattern'] ?? '/{year}/{month}/{slug}');
+                return self::sanitizePermalinkPattern($raw, '/{year}/{month}/{slug}', false);
             default:
                 return '/{year}/{month}/{slug}';
         }
@@ -225,31 +355,46 @@ class Helpers
             case 'root_clean':
                 return '/{slug}';
             case 'custom':
-                $pat = trim((string)($s['page_permalink_custom_pattern'] ?? '/p/{slug}'));
-                $pat = '/' . trim($pat, " \t\n\r/");
-                return $pat === '/' ? '/p/{slug}' : $pat;
+                $raw = (string)($s['page_permalink_custom_pattern'] ?? '/p/{slug}');
+                return self::sanitizePermalinkPattern($raw, '/p/{slug}', true);
             default:
                 return '/p/{slug}';
         }
     }
 
+    public static function stripYayinlarPrefix(string $path): string
+    {
+        $decoded = '/' . ltrim(rawurldecode($path), '/');
+        $stripped = preg_replace('#^/(?:yayinlar|yayınlar)(?=/|$)#iu', '', $decoded);
+        return $stripped === '' ? '/' : $stripped;
+    }
+
     public static function postUrl(array $blog, array $post): string
     {
+        $cleanSlug = rawurlencode((string)($post['slug'] ?? ''));
         if (($post['type'] ?? 'post') === 'page') {
             $pattern = self::pagePermalinkPattern($blog);
             $replaced = strtr($pattern, [
-                '{slug}' => rawurlencode((string)$post['slug']),
+                '{slug}' => $cleanSlug,
                 '{id}' => (string)(int)($post['id'] ?? 0)
             ]);
             return self::blogUrl($blog, ltrim($replaced, '/'));
         }
         $ts = strtotime($post['published_at'] ?? $post['created_at'] ?? 'now');
         $pattern = self::permalinkPattern($blog);
+        $catSlug = 'genel';
+        if (strpos($pattern, '{category}') !== false) {
+            $lbls = self::parseLabels((string)($post['labels'] ?? ''));
+            if (!empty($lbls)) {
+                $catSlug = self::slugify($lbls[0]);
+            }
+        }
         $replaced = strtr($pattern, [
             '{year}' => date('Y', $ts),
             '{month}' => date('m', $ts),
             '{day}' => date('d', $ts),
-            '{slug}' => rawurlencode((string)$post['slug']),
+            '{category}' => rawurlencode($catSlug),
+            '{slug}' => $cleanSlug,
             '{id}' => (string)(int)($post['id'] ?? 0)
         ]);
         return self::blogUrl($blog, ltrim($replaced, '/'));
@@ -264,10 +409,12 @@ class Helpers
             '\{id\}' => '(?P<id>\d+)',
             '\{slug\}' => '(?P<slug>[^/]+?)'
         ]);
-        if (preg_match('#^' . $regex . '(?:\.html)?/?$#i', $routePath, $m)) {
+        $decoded = '/' . ltrim(rawurldecode($routePath), '/');
+        if (preg_match('#^' . $regex . '(?:\.html)?/?$#i', $decoded, $m)) {
+            $slug = isset($m['slug']) ? preg_replace('/\.html$/i', '', trim((string)$m['slug'])) : '';
             return [
                 'id' => !empty($m['id']) ? (int)$m['id'] : 0,
-                'slug' => $m['slug'] ?? ''
+                'slug' => $slug
             ];
         }
         return null;
@@ -282,18 +429,32 @@ class Helpers
             '\{year\}' => '(?P<year>\d{4})',
             '\{month\}' => '(?P<month>\d{2})',
             '\{day\}' => '(?P<day>\d{2})',
+            '\{category\}' => '(?P<category>[^/]+)',
             '\{id\}' => '(?P<id>\d+)',
             '\{slug\}' => '(?P<slug>[^/]+?)'
         ]);
-        if (preg_match('#^' . $regex . '(?:\.html)?/?$#i', $routePath, $m)) {
+        $decoded = '/' . ltrim(rawurldecode($routePath), '/');
+        if (preg_match('#^' . $regex . '(?:\.html)?/?$#i', $decoded, $m)) {
             $ym = (!empty($m['year']) && !empty($m['month'])) ? ($m['year'] . '-' . $m['month']) : null;
+            $slug = isset($m['slug']) ? preg_replace('/\.html$/i', '', trim((string)$m['slug'])) : '';
             return [
                 'id' => !empty($m['id']) ? (int)$m['id'] : 0,
-                'slug' => $m['slug'] ?? '',
+                'slug' => $slug,
                 'ym' => $ym
             ];
         }
         return null;
+    }
+
+    public static function canonicalUrlForView(array $blog, string $viewMode, ?array $singlePost, string $routePath): string
+    {
+        if (($viewMode === 'post' || $viewMode === 'page') && !empty($singlePost)) {
+            return self::fullUrl(self::postUrl($blog, $singlePost));
+        }
+        if ($viewMode === 'home') {
+            return self::fullUrl(self::blogUrl($blog));
+        }
+        return self::fullUrl(self::blogUrl($blog, ltrim($routePath, '/')));
     }
 
     public static function renderLlmsTxt(array $blog, array $posts, array $pages, array $labels): string
@@ -342,8 +503,11 @@ class Helpers
 
     public static function fullUrl(string $relativePath): string
     {
+        if (preg_match('#^https?://#i', $relativePath)) {
+            return $relativePath;
+        }
         $scheme = (self::$forceHttpsUrls || self::isHttps()) ? 'https' : 'http';
-        $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+        $host = self::effectiveHost();
         return $scheme . '://' . $host . '/' . ltrim($relativePath, '/');
     }
 

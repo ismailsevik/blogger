@@ -1,9 +1,13 @@
 <?php
 /**
- * Self-Hosted Blogger PHP — Zero-404 Universal Clean URL Bridge Generator
- * Automatically creates lightweight PHP directory index bridges for extensionless routes
- * so clean URLs (/temalar/, /temalar/admin/pages, /p/hakkinda, /2026/11/yazi, /rss, /search)
- * work 100% natively on KSWEB Lighttpd, Nginx, Apache (even without .htaccess), and PHP -S!
+ * Self-Hosted Blogger PHP — Universal Clean URL Bridge Generator
+ *
+ * Creates lightweight PHP directory index bridges for every configured post,
+ * page, archive, category, and custom redirect permalink directly under the
+ * blog root (matching Settings → Permalinks 1-to-1) and automatically prunes
+ * stale bridges whenever permalink structures change.
+ * Works 100% natively on KSWEB Lighttpd, Nginx, Apache, LiteSpeed, and PHP -S
+ * with ZERO ?route= query strings and ZERO 404 Not Found errors!
  */
 
 class RouteSync
@@ -14,9 +18,10 @@ class RouteSync
     public static function ensureSynced(bool $force = false): void
     {
         $stampFile = DATA_DIR . '/.routes_sync_ver';
+        $targetStamp = BLOGGER_VERSION . '-root-permalinks-v4';
         $curVer = is_file($stampFile) ? trim((string)@file_get_contents($stampFile)) : '';
         $needs = $force
-            || ($curVer !== BLOGGER_VERSION)
+            || ($curVer !== $targetStamp)
             || !file_exists(BLOGGER_ROOT . '/search/index.php')
             || !file_exists(BLOGGER_ROOT . '/documentation/index.php')
             || !file_exists(BLOGGER_ROOT . '/admin/editor/yeni/index.php')
@@ -28,94 +33,107 @@ class RouteSync
             if (!is_dir(DATA_DIR)) {
                 @mkdir(DATA_DIR, 0775, true);
             }
-            @file_put_contents($stampFile, BLOGGER_VERSION);
+            @file_put_contents($stampFile, $targetStamp);
         }
     }
 
-    public static function ensurePostBridges(array $blog, array $post): int
+    /**
+     * Creates bridge files for a single post or page matching the blog's
+     * configured permalink structure.
+     */
+    public static function ensurePostBridges(array $blog, array $post, ?array &$activeFiles = null): int
     {
         $created = 0;
-        $isPrimary = !empty($blog['is_primary']);
-        $prefix = $isPrimary ? '' : ('/' . trim((string)$blog['slug'], '/'));
-        $pSlug = trim((string)($post['slug'] ?? ''), '/');
-        $isPage = (($post['type'] ?? 'post') === 'page');
-
-        if (in_array($post['status'] ?? '', ['published', 'unlisted'], true)) {
-            $rel = self::extractRelRoute($blog, Helpers::postUrl($blog, $post));
-            if ($rel !== '' && $rel !== '/') {
-                if (!self::hasFileExtension($rel)) {
-                    if (self::writeBridge($rel)) $created++;
-                } elseif (preg_match('/\.html$/i', $rel)) {
-                    $cleanRel = preg_replace('/\.html$/i', '', $rel);
-                    if (self::writeBridge($cleanRel)) $created++;
-                    if (self::writeHtmlRedirectStub($rel, Helpers::basePath() . $cleanRel . '/')) $created++;
-                }
-            }
-            if ($isPage && $pSlug !== '' && !self::hasFileExtension($pSlug) && !preg_match('/[\\\\:*?"<>|]/', $pSlug)) {
-                if (self::writeBridge($prefix . '/p/' . $pSlug)) $created++;
-            }
+        if (!in_array($post['status'] ?? '', ['published', 'unlisted'], true)) {
+            return 0;
         }
 
-        if ($pSlug !== '' && !self::hasFileExtension($pSlug) && !preg_match('/[\\\\:*?"<>|]/', $pSlug)) {
-            if ($isPage) {
-                if (self::writeBridge($prefix . '/admin/editor/page/' . $pSlug)) $created++;
+        $rel = self::extractRelRoute($blog, Helpers::postUrl($blog, $post));
+        if ($rel === '' || $rel === '/') {
+            return 0;
+        }
+
+        if (!self::hasFileExtension($rel)) {
+            $norm = trim($rel, '/');
+            if ($activeFiles !== null) $activeFiles[$norm . '/index.php'] = true;
+            if (self::writeBridge($rel)) $created++;
+        } elseif (preg_match('/\.html$/i', $rel)) {
+            $cleanRel = preg_replace('/\.html$/i', '', $rel);
+            $normClean = trim($cleanRel, '/');
+            $normHtml = trim($rel, '/');
+            if ($activeFiles !== null) {
+                $activeFiles[$normClean . '/index.php'] = true;
+                $activeFiles[$normHtml] = true;
             }
-            if (self::writeBridge($prefix . '/admin/editor/' . $pSlug)) $created++;
+            if (self::writeBridge($cleanRel)) $created++;
+            if (self::writeHtmlRedirectStub($rel, Helpers::basePath() . $cleanRel . '/')) $created++;
         }
 
         return $created;
     }
 
-    public static function syncBlog(array $blog): int
+    public static function syncBlog(array $blog, ?int &$cleanedOut = null): int
     {
         $created = 0;
         $blogId = (int)$blog['id'];
         $isPrimary = !empty($blog['is_primary']);
         $prefix = $isPrimary ? '' : ('/' . trim((string)$blog['slug'], '/'));
+        $prefixTrim = trim($prefix, '/');
+        $activeFiles = [];
 
-        // 1. Secondary blog root + all its admin section bridges (/temalar/, /temalar/admin/pages, etc.)
+        $trackBridge = function (string $path) use (&$activeFiles, &$created): void {
+            $norm = trim($path, '/');
+            if ($norm !== '') {
+                $activeFiles[$norm . '/index.php'] = true;
+            }
+            if (self::writeBridge($path)) {
+                $created++;
+            }
+        };
+
+        // 1. Secondary blog root + fixed admin section bridges
         if (!$isPrimary && $prefix !== '/') {
-            if (self::writeBridge($prefix)) $created++;
-            if (self::writeBridge($prefix . '/admin')) $created++;
+            $trackBridge($prefix);
+            $trackBridge($prefix . '/admin');
             $adminSubs = ['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'editor', 'preview', 'api', 'logout'];
             foreach ($adminSubs as $sub) {
-                if (self::writeBridge($prefix . '/admin/' . $sub)) $created++;
+                $trackBridge($prefix . '/admin/' . $sub);
             }
         }
 
-        // 2. Search, Categories, Documentation, Editor new routes, Subscribe & Feeds bridges
-        foreach (['/search', '/search/label', '/kategori', '/documentation', '/rss', '/feed', '/admin/editor/yeni', '/admin/editor/yeni-sayfa', '/subscribe/confirm', '/subscribe/unsubscribe', '/feeds/posts/default'] as $sysPath) {
-            if (self::writeBridge($prefix . $sysPath)) $created++;
+        // 2. Fixed system endpoints
+        foreach (self::fixedSystemPaths() as $sysPath) {
+            $trackBridge($prefix . $sysPath);
         }
 
-        // 3. Configured custom RSS path bridge (if extensionless, e.g. /rss, /feed, /besleme)
+        // 3. Configured custom RSS path bridge (if extensionless)
         $rssPath = Helpers::rssPath($blog);
         if (!self::hasFileExtension($rssPath)) {
-            if (self::writeBridge($prefix . $rssPath)) $created++;
+            $trackBridge($prefix . $rssPath);
         }
 
-        // 4. All Posts & Pages bridges (public URLs for published + slug editor URLs for all statuses)
+        // 4. All published & unlisted Posts & Pages at their configured permalink paths
         $posts = Blog::getPosts($blogId, ['type' => 'all', 'status' => 'all', 'limit' => 5000]);
         foreach ($posts as $p) {
-            $created += self::ensurePostBridges($blog, $p);
+            $created += self::ensurePostBridges($blog, $p, $activeFiles);
         }
 
-        // 5. Archive year & year/month bridges (/2026/, /2026/11/)
+        // 5. Archive year & year/month bridges (/2026/, /2026/12/)
         $archiveTree = Blog::getArchiveTree($blogId);
         foreach ($archiveTree as $year => $yData) {
-            if (self::writeBridge($prefix . '/' . $year)) $created++;
+            $trackBridge($prefix . '/' . $year);
             foreach (array_keys($yData['months']) as $mNum) {
-                if (self::writeBridge($prefix . '/' . $year . '/' . sprintf('%02d', (int)$mNum))) $created++;
+                $trackBridge($prefix . '/' . $year . '/' . sprintf('%02d', (int)$mNum));
             }
         }
 
-        // 6. Category bridges (/kategori/{cat} and /search/label/{cat})
+        // 6. Category bridges strictly inside /kategori/ and /search/label/
         $labels = Blog::getAllLabels($blogId, true);
         foreach (array_keys($labels) as $lbl) {
             $safeLbl = trim((string)$lbl);
             if ($safeLbl !== '' && !preg_match('/[\\\\:*?"<>|]/', $safeLbl)) {
-                if (self::writeBridge($prefix . '/search/label/' . $safeLbl)) $created++;
-                if (self::writeBridge($prefix . '/kategori/' . $safeLbl)) $created++;
+                $trackBridge($prefix . '/search/label/' . $safeLbl);
+                $trackBridge($prefix . '/kategori/' . $safeLbl);
             }
         }
 
@@ -127,17 +145,140 @@ class RouteSync
             foreach ($rdStmt->fetchAll() as $rd) {
                 $fp = '/' . ltrim(trim((string)($rd['from_path'] ?? '')), '/');
                 if ($fp !== '/' && !self::hasFileExtension($fp) && !preg_match('/[\\\\:*?"<>|]/', $fp)) {
-                    if (self::writeBridge($prefix . $fp)) $created++;
+                    $trackBridge($prefix . $fp);
                 }
             }
         } catch (Throwable $ignore) {
         }
 
-        // 8. Real physical SEO/Feed files (llms.txt, lllm.txt, sitemap.xml, robots.txt, ads.txt, rss.xml, atom.xml)
-        // Guarantees 200 OK with ZERO 404 on KSWEB Lighttpd & Nginx (which ignore .htaccess)!
+        // 8. Clean stale auto-generated bridges (e.g. old permalink structures or old /yayinlar/ folders)
+        $cleaned = self::cleanupStaleBridges($blog, $prefixTrim, $activeFiles);
+        if ($cleanedOut !== null) {
+            $cleanedOut += $cleaned;
+        }
+
+        // 9. Static SEO/Feed files (robots.txt, ads.txt, sitemap.xml, llms.txt, lllm.txt, rss.xml, atom.xml)
         $created += self::syncStaticSeoFiles($blog, $prefix);
 
         return $created;
+    }
+
+    private static function fixedSystemPaths(): array
+    {
+        return [
+            '/search',
+            '/search/label',
+            '/kategori',
+            '/documentation',
+            '/rss',
+            '/feed',
+            '/admin/editor/yeni',
+            '/admin/editor/yeni-sayfa',
+            '/subscribe/confirm',
+            '/subscribe/unsubscribe',
+            '/feeds/posts/default',
+        ];
+    }
+
+    /**
+     * Removes any stale auto-generated bridge file (marked with BLOGGER_AUTO_BRIDGE)
+     * that is no longer in $activeFiles, and prunes emptied directories.
+     */
+    private static function cleanupStaleBridges(array $blog, string $prefixTrim, array $activeFiles): int
+    {
+        $removed = 0;
+        $baseDir = BLOGGER_ROOT . ($prefixTrim !== '' ? '/' . $prefixTrim : '');
+        if (!is_dir($baseDir)) {
+            return 0;
+        }
+
+        $keepDirs = [];
+        foreach (self::fixedSystemPaths() as $sp) {
+            $keepDirs[trim($sp, '/')] = true;
+        }
+        $keepDirs['admin'] = true;
+        foreach (['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'editor', 'preview', 'api', 'logout'] as $sub) {
+            $keepDirs['admin/' . $sub] = true;
+        }
+
+        $secondarySlugs = [];
+        if ($prefixTrim === '') {
+            try {
+                foreach (Blog::getAllBlogs() as $bl) {
+                    if (empty($bl['is_primary']) && !empty($bl['slug'])) {
+                        $secondarySlugs[strtolower(trim((string)$bl['slug'], '/'))] = true;
+                    }
+                }
+            } catch (Throwable $ignore) {
+            }
+        }
+
+        $skipTopDirs = [
+            'core' => true,
+            'data' => true,
+            'assets' => true,
+            'uploads' => true,
+            'templates' => true,
+            'install' => true,
+            '.git' => true,
+        ];
+
+        $scanDir = function (string $dir, string $relPrefix) use (&$scanDir, &$removed, $prefixTrim, $activeFiles, $keepDirs, $secondarySlugs, $skipTopDirs): void {
+            $items = @scandir($dir);
+            if (!is_array($items)) {
+                return;
+            }
+            foreach ($items as $item) {
+                if ($item === '.' || $item === '..') {
+                    continue;
+                }
+                $full = $dir . '/' . $item;
+                $rel = ($relPrefix === '') ? $item : ($relPrefix . '/' . $item);
+                $fullRel = ($prefixTrim === '') ? $rel : ($prefixTrim . '/' . $rel);
+                $topSeg = strtolower(explode('/', $rel)[0]);
+
+                if ($relPrefix === '' && (isset($skipTopDirs[$topSeg]) || isset($secondarySlugs[$topSeg]))) {
+                    continue;
+                }
+
+                if (is_dir($full) && !is_link($full)) {
+                    $scanDir($full, $rel);
+                    if (!isset($keepDirs[$rel]) && $rel !== 'admin' && $rel !== 'feeds' && $rel !== 'feeds/posts' && $rel !== 'subscribe') {
+                        clearstatcache(true, $full);
+                        $after = @scandir($full);
+                        if (is_array($after) && count($after) === 2) {
+                            @chmod($full, 0775);
+                            @rmdir($full);
+                        }
+                    }
+                } elseif (is_file($full)) {
+                    if (isset($activeFiles[$fullRel])) {
+                        continue;
+                    }
+                    if ($item === 'index.php') {
+                        if ($relPrefix === '' || isset($keepDirs[$relPrefix])) {
+                            continue;
+                        }
+                        $content = (string)@file_get_contents($full);
+                        if (strpos($content, self::MARKER) !== false) {
+                            if (@unlink($full)) {
+                                $removed++;
+                            }
+                        }
+                    } elseif (preg_match('/\.html$/i', $item)) {
+                        $content = (string)@file_get_contents($full);
+                        if (strpos($content, self::HTML_MARKER) !== false) {
+                            if (@unlink($full)) {
+                                $removed++;
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        $scanDir($baseDir, '');
+        return $removed;
     }
 
     public static function syncStaticSeoFiles(array $blog, string $prefix = ''): int
@@ -250,13 +391,20 @@ class RouteSync
         return $written;
     }
 
+    public static function syncAllBlogsWithStats(): array
+    {
+        $created = 0;
+        $cleaned = 0;
+        foreach (Blog::getAllBlogs() as $raw) {
+            $created += self::syncBlog(Blog::hydrateBlog($raw), $cleaned);
+        }
+        return ['created' => $created, 'cleaned' => $cleaned];
+    }
+
     public static function syncAllBlogs(): int
     {
-        $total = 0;
-        foreach (Blog::getAllBlogs() as $raw) {
-            $total += self::syncBlog(Blog::hydrateBlog($raw));
-        }
-        return $total;
+        $stats = self::syncAllBlogsWithStats();
+        return (int)$stats['created'];
     }
 
     private static function extractRelRoute(array $blog, string $url): string
@@ -293,7 +441,6 @@ class RouteSync
         $routeConst = var_export('/' . $relPath, true);
         $code = "<?php\n" . self::MARKER . "\nif (!defined('BLOGGER_BRIDGE_ROUTE')) define('BLOGGER_BRIDGE_ROUTE', {$routeConst});\nrequire dirname(__DIR__, {$depth}) . '/index.php';\n";
 
-        // Don't overwrite hand-written files that don't have our marker; DO upgrade older bridges to include BLOGGER_BRIDGE_ROUTE
         if (file_exists($indexFile)) {
             $existing = (string)@file_get_contents($indexFile);
             if (strpos($existing, self::MARKER) === false) {
@@ -316,7 +463,6 @@ class RouteSync
 
     private static function writeHtmlRedirectStub(string $relHtmlPath, string $targetUrl): bool
     {
-        // Works universally on KSWEB Lighttpd, Nginx, AND Apache (even if AllowOverride/mod_rewrite is off)
         $relHtmlPath = trim($relHtmlPath, '/');
         if ($relHtmlPath === '' || strpos($relHtmlPath, '..') !== false) {
             return false;
@@ -327,10 +473,23 @@ class RouteSync
         }
         $fullFile = BLOGGER_ROOT . '/' . $relHtmlPath;
         $safeTarget = Helpers::e($targetUrl);
+        $targetJson = json_encode($targetUrl, JSON_UNESCAPED_SLASHES);
         $html = "<!DOCTYPE html>\n" . self::HTML_MARKER . "\n<html lang=\"tr\"><head><meta charset=\"utf-8\">"
-            . "<meta http-equiv=\"refresh\" content=\"0;url={$safeTarget}\">"
-            . "<script>location.replace(" . json_encode($targetUrl) . ");</script>"
-            . "</head><body><a href=\"{$safeTarget}\">Yönlendiriliyor...</a></body></html>\n";
+            . "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            . "<noscript><meta http-equiv=\"refresh\" content=\"0;url={$safeTarget}\"></noscript>"
+            . "<script>(function(){"
+            . "var b={$targetJson},u=b+(location.search||'');"
+            . "if(!window.fetch){location.replace(u+(location.hash||''));return;}"
+            . "fetch(u,{credentials:'same-origin'}).then(function(r){"
+            . "if(r.redirected&&r.url){try{var ru=new URL(r.url,location.origin);"
+            . "if(ru.origin!==location.origin||ru.pathname.replace(/\\/+$/,'')!==b.replace(/\\/+$/,'')){"
+            . "location.replace(r.url);return null;}}catch(e){}}"
+            . "return r.text();}).then(function(h){if(h===null)return;"
+            . "document.open();document.write(h);document.close();"
+            . "if(location.hash){setTimeout(function(){try{var el=document.getElementById(decodeURIComponent(location.hash.slice(1)));if(el)el.scrollIntoView();}catch(e){}},60);}"
+            . "}).catch(function(){location.replace(u+(location.hash||''));});"
+            . "})();</script>"
+            . "</head><body><noscript><a href=\"{$safeTarget}\">Devam et...</a></noscript></body></html>\n";
         if (file_exists($fullFile)) {
             $existing = (string)@file_get_contents($fullFile);
             if (strpos($existing, self::HTML_MARKER) === false || $existing === $html) {

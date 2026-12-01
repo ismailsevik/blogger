@@ -20,9 +20,17 @@ if (!$user) {
 }
 
 $blogId = (int)($_GET['blog_id'] ?? 0);
-$blog = $blogId > 0 ? Blog::getBlogById($blogId) : Blog::getPrimaryBlog();
+$blog = $blogId > 0 ? Blog::getBlogById($blogId) : null;
+if (!$blog && !Helpers::isLocalHost()) {
+    $blog = Blog::getBlogByDomain((string)($_SERVER['HTTP_HOST'] ?? ''));
+    if ($blog) {
+        Helpers::setDomainMatchedBlogId((int)$blog['id']);
+    }
+}
 if (!$blog) $blog = Blog::getPrimaryBlog();
 $blogId = (int)$blog['id'];
+@date_default_timezone_set(Blog::setting($blog, 'timezone', 'Europe/Istanbul'));
+Helpers::applyHttpsPolicy($blog, true);
 
 $editorPath = trim((string)($_GET['editor_path'] ?? ''), '/');
 if ($editorPath === '') {
@@ -66,25 +74,39 @@ $existingCategories = !$isPage ? array_keys(Blog::getAllLabels($blogId, false)) 
 $postDirectUrl = $post ? Helpers::fullUrl(Helpers::postUrl($blog, $post)) : '';
 $pubVal = $post ? date('Y-m-d\TH:i', strtotime($post['published_at'])) : date('Y-m-d\TH:i');
 $ts = strtotime($post['published_at'] ?? 'now');
+$siteOrigin = rtrim(Helpers::baseUrl(), '/');
+$blogPrefixUrl = rtrim(Helpers::blogUrl($blog), '/');
+$blogOriginUrl = rtrim(Helpers::fullUrl(Helpers::blogUrl($blog)), '/');
 if ($isPage) {
-    $rawPagePat = Helpers::pagePermalinkPattern($blog);
-    $resolvedPagePat = strtr($rawPagePat, [
+    $rawPermPattern = Helpers::pagePermalinkPattern($blog);
+    $resolvedPat = strtr($rawPermPattern, [
         '{id}' => (string)(int)($post['id'] ?? 1)
     ]);
-    $pParts = explode('{slug}', $resolvedPagePat, 2);
-    $permPrefix = Helpers::blogUrl($blog, ltrim($pParts[0], '/'));
-    $permSuffix = $pParts[1] ?? '';
 } else {
-    $rawPat = Helpers::permalinkPattern($blog);
-    $resolvedPat = strtr($rawPat, [
+    $rawPermPattern = Helpers::permalinkPattern($blog);
+    $firstCat = 'genel';
+    if ($post && !empty($post['labels'])) {
+        $parsedLbls = Helpers::parseLabels((string)$post['labels']);
+        if (!empty($parsedLbls)) $firstCat = Helpers::slugify($parsedLbls[0]);
+    }
+    $resolvedPat = strtr($rawPermPattern, [
         '{year}' => date('Y', $ts),
         '{month}' => date('m', $ts),
         '{day}' => date('d', $ts),
+        '{category}' => $firstCat,
         '{id}' => (string)(int)($post['id'] ?? 1)
     ]);
-    $parts = explode('{slug}', $resolvedPat, 2);
-    $permPrefix = Helpers::blogUrl($blog, ltrim($parts[0], '/'));
+}
+$permHasSlug = (strpos($resolvedPat, '{slug}') !== false);
+$cleanBlogRelBase = (!empty($blog['is_primary']) || Helpers::isBlogMatchedByDomain($blog)) ? $basePath : ($basePath . '/' . rawurlencode((string)$blog['slug']));
+$resolvedTrim = ltrim($resolvedPat, '/');
+if ($permHasSlug) {
+    $parts = explode('{slug}', $resolvedTrim, 2);
+    $permPrefix = $cleanBlogRelBase . '/' . ltrim($parts[0], '/');
     $permSuffix = $parts[1] ?? '';
+} else {
+    $permPrefix = $cleanBlogRelBase . '/' . ltrim($resolvedTrim, '/');
+    $permSuffix = '';
 }
 ?>
 <!DOCTYPE html>
@@ -96,7 +118,7 @@ if ($isPage) {
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff5722'/%3E%3Cpath fill='%23fff' d='M10 8h7a5 5 0 0 1 3.7 8.4A5.5 5.5 0 0 1 17.5 24H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zm3 4v3h3.5a1.5 1.5 0 0 0 0-3H13zm0 6v3h4a1.5 1.5 0 0 0 0-3h-4z'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="<?= Helpers::e($basePath) ?>/assets/css/editor.css?v=<?= BLOGGER_VERSION . '.' . (int)@filemtime(BLOGGER_ROOT . '/assets/css/editor.css') ?>">
 </head>
-<body data-blog-id="<?= $blogId ?>" data-post-id="<?= (int)($post['id'] ?? 0) ?>" data-post-slug="<?= Helpers::e($post['slug'] ?? '') ?>" data-type="<?= Helpers::e($type) ?>" data-status="<?= Helpers::e($post['status'] ?? 'draft') ?>" data-csrf="<?= Helpers::e(Auth::csrfToken()) ?>" data-base-path="<?= Helpers::e($basePath) ?>" data-admin-base="<?= Helpers::e($adminBase) ?>">
+<body data-blog-id="<?= $blogId ?>" data-post-id="<?= (int)($post['id'] ?? 0) ?>" data-post-slug="<?= Helpers::e($post['slug'] ?? '') ?>" data-type="<?= Helpers::e($type) ?>" data-status="<?= Helpers::e($post['status'] ?? 'draft') ?>" data-csrf="<?= Helpers::e(Auth::csrfToken()) ?>" data-base-path="<?= Helpers::e($basePath) ?>" data-admin-base="<?= Helpers::e($adminBase) ?>" data-perm-pattern="<?= Helpers::e($rawPermPattern) ?>" data-blog-prefix="<?= Helpers::e($blogPrefixUrl) ?>" data-site-origin="<?= Helpers::e($siteOrigin) ?>" data-blog-origin="<?= Helpers::e($blogOriginUrl) ?>">
 
 <!-- Editor Top Header (Optimized & Compact) -->
 <header class="ed-topbar">
@@ -230,6 +252,7 @@ if ($isPage) {
     <button type="button" class="ed-im-item" id="insertWidgetBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M666-440 440-666l226-226 226 226-226 226Zm-546-80v-320h320v320H120Zm400 400v-320h320v320H520Zm-400 0v-320h320v320H120Zm80-480h160v-160H200v160Zm467 48 113-113-113-113-113 113 113 113Zm-67 352h160v-160H600v160Zm-400 0h160v-160H200v160Z"/></svg><span>Widget ekle</span></button>
     <div class="ed-im-sep"></div>
     <button type="button" class="ed-im-item" id="insertVideoBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="m380-300 280-180-280-180v360ZM160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-480H160v480Z"/></svg><span>Video ekle</span></button>
+    <button type="button" class="ed-im-item" id="insertFileBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M720-330q0 104-73 177T470-80q-104 0-177-73t-73-177v-370q0-75 52.5-127.5T400-880q75 0 127.5 52.5T580-700v350q0 46-32 78t-78 32q-46 0-78-32t-32-78v-370h80v370q0 13 8.5 21.5T470-320q13 0 21.5-8.5T500-350v-350q-1-42-29.5-71T400-800q-42 0-71 29t-29 71v370q-1 71 49 120.5T470-160q70 0 119-49.5T640-330v-390h80v390Z"/></svg><span>Dosya ekle</span></button>
     <button type="button" class="ed-im-item" id="insertEmbedBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-440H200v440Zm80-80h400v-80H280v80Zm0-140h260v-80H280v80Zm0-140h400v-40H280v40Z"/></svg><span>Yazı / URL göm</span></button>
     <button type="button" class="ed-im-item" id="insertTableBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-500h560v-140H200v140Zm0 160h240v-80H200v80Zm320 0h240v-80H520v80ZM200-200h240v-180H200v180Zm320 0h240v-180H520v180Z"/></svg><span>Tablo ekle</span></button>
     <button type="button" class="ed-im-item" id="insertPreCodeBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H160v400Zm140-40-56-56 103-104-104-104 57-56 160 160-160 160Zm180 0v-80h240v80H480Z"/></svg><span>Kod bloğu</span></button>
@@ -307,8 +330,11 @@ if ($isPage) {
             <div class="ed-acc-body">
                 <label class="ed-radio"><input type="radio" name="permMode" value="auto" <?= empty($post['custom_permalink']) ? 'checked' : '' ?>> Otomatik Kalıcı Bağlantı</label>
                 <label class="ed-radio"><input type="radio" name="permMode" value="custom" <?= !empty($post['custom_permalink']) ? 'checked' : '' ?>> Özel Kalıcı Bağlantı</label>
-                <div class="ed-perm-preview"><?= Helpers::e($permPrefix) ?><strong id="slugPreview"><?= Helpers::e($post['slug'] ?? 'yayin-adresi') ?></strong><?= Helpers::e($permSuffix) ?></div>
+                <div class="ed-perm-preview" id="permPreviewBox"><span id="permPrefixText"><?= Helpers::e(Helpers::fullUrl($permPrefix)) ?></span><?php if ($permHasSlug): ?><strong id="slugPreview"><?= Helpers::e($post['slug'] ?? 'yayin-adresi') ?></strong><span id="permSuffixText"><?= Helpers::e($permSuffix) ?></span><?php else: ?><strong id="slugPreview" style="display:none;"><?= Helpers::e($post['slug'] ?? '') ?></strong><span id="permSuffixText"></span><?php endif; ?></div>
                 <input type="text" id="customSlug" placeholder="ozel-kalici-baglanti" value="<?= Helpers::e($post['slug'] ?? '') ?>" style="margin-top:6px;">
+                <?php if (!$permHasSlug): ?>
+                <small style="color:#5f6368;display:block;margin-top:4px;">Aktif kalıcı bağlantı yapısı kimlik numarası (<code>{id}</code>) kullanıyor.</small>
+                <?php endif; ?>
             </div>
         </details>
 

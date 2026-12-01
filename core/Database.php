@@ -443,7 +443,6 @@ class Database
             }
         }
 
-        self::migrateBlogIdsTo7Digits();
         self::ensureMysqlLongTextColumns();
         self::ensurePostColumns();
         self::ensureSubscriberColumns();
@@ -571,47 +570,6 @@ class Database
         @file_put_contents($stamp, BLOGGER_VERSION);
     }
 
-    public static function generateBlogId(): int
-    {
-        $pdo = self::$pdo;
-        for ($i = 0; $i < 30; $i++) {
-            $candidate = random_int(1000000, 9999999);
-            $chk = $pdo->prepare("SELECT id FROM blogs WHERE id = ? LIMIT 1");
-            $chk->execute([$candidate]);
-            if (!$chk->fetch()) {
-                return $candidate;
-            }
-        }
-        return random_int(1000000, 9999999);
-    }
-
-    private static function migrateBlogIdsTo7Digits(): void
-    {
-        $pdo = self::$pdo;
-        $shortBlogs = $pdo->query("SELECT id FROM blogs WHERE id < 1000000")->fetchAll();
-        if (empty($shortBlogs)) {
-            return;
-        }
-        foreach ($shortBlogs as $b) {
-            $oldId = (int)$b['id'];
-            $newId = self::generateBlogId();
-            try {
-                if (DB_DRIVER !== 'mysql') {
-                    $pdo->exec('PRAGMA foreign_keys = OFF;');
-                }
-                $pdo->prepare("UPDATE blogs SET id = ? WHERE id = ?")->execute([$newId, $oldId]);
-                foreach (['posts', 'comments', 'gadgets', 'pageviews', 'redirects', 'media', 'subscribers', 'contact_messages', 'author_invitations', 'activity_log', 'blocked_commenters', 'payments'] as $tbl) {
-                    $pdo->prepare("UPDATE {$tbl} SET blog_id = ? WHERE blog_id = ?")->execute([$newId, $oldId]);
-                }
-                if (DB_DRIVER !== 'mysql') {
-                    $pdo->exec('PRAGMA foreign_keys = ON;');
-                }
-            } catch (Throwable $ignore) {
-                // Skip safely if restricted
-            }
-        }
-    }
-
     public static function hasAnyUsers(): bool
     {
         $pdo = self::getConnection();
@@ -680,6 +638,7 @@ class Database
             'permalink_custom_pattern' => '/{year}/{month}/{slug}',
             'page_permalink_structure' => 'p_clean',
             'page_permalink_custom_pattern' => '/p/{slug}',
+            'canonical_domain' => '',
             'rss_custom_path' => '/rss',
             'rss_default_format' => 'rss',
             'rss_footer_text' => '',
@@ -733,11 +692,9 @@ class Database
         ], JSON_UNESCAPED_UNICODE);
 
         if (!self::hasAnyBlogs()) {
-            $blogId = self::generateBlogId();
             $slug = class_exists('Blog') ? Blog::sanitizeBlogSlug($blogTitle, 'blog') : 'blog';
-            $bStmt = $pdo->prepare("INSERT INTO blogs (id, slug, title, description, language, theme_id, theme_config, custom_css, custom_head, custom_footer, settings, is_primary, created_at) VALUES (?, ?, ?, ?, 'tr', 'contempo', ?, '', '', '', ?, 1, ?)");
+            $bStmt = $pdo->prepare("INSERT INTO blogs (slug, title, description, language, theme_id, theme_config, custom_css, custom_head, custom_footer, settings, is_primary, created_at) VALUES (?, ?, ?, 'tr', 'contempo', ?, '', '', '', ?, 1, ?)");
             $bStmt->execute([
-                $blogId,
                 $slug,
                 $blogTitle,
                 $blogDesc,
@@ -745,6 +702,7 @@ class Database
                 $defaultSettings,
                 $now
             ]);
+            $blogId = (int)$pdo->lastInsertId();
 
             // Minimal clean starter widgets (no demo or placeholder copy)
             $gadgets = [

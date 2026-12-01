@@ -91,6 +91,17 @@ function renderCommentThread(array $list, array $blog, int $depth = 0): void
     <meta name="robots" content="noai, noimageai">
     <?php endif; ?>
     <meta name="generator" content="Blogger">
+    <?php if (!empty($canonicalUrl)): ?>
+    <link rel="canonical" href="<?= Helpers::e($canonicalUrl) ?>">
+    <?php endif; ?>
+    <?php
+    if (defined('BLOGGER_BRIDGE_ROUTE') && ($viewMode === 'post' || $viewMode === 'page') && !empty($singlePost)) {
+        $canonicalRelHtml = Helpers::postUrl($blog, $singlePost);
+        if (preg_match('/\.html$/i', $canonicalRelHtml)) {
+            echo '<script>(function(){try{var p=' . json_encode($canonicalRelHtml, JSON_UNESCAPED_SLASHES) . ';if(history&&history.replaceState&&location.pathname!==p){history.replaceState(null,"",p+(location.search||"")+(location.hash||""));}}catch(e){}})();</script>' . "\n";
+        }
+    }
+    ?>
     <link rel="alternate" type="application/atom+xml" title="<?= Helpers::e($blog['title']) ?> - Atom" href="<?= Helpers::e(Helpers::blogUrl($blog, 'feeds/posts/default')) ?>">
     <link rel="alternate" type="application/rss+xml" title="<?= Helpers::e($blog['title']) ?> - RSS" href="<?= Helpers::e(Helpers::rssUrl($blog)) ?>">
     <?php if ($favicon): ?>

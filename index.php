@@ -45,6 +45,8 @@ if (!empty($_GET['route'])) {
 $routePath = '/' . ltrim($routePath, '/');
 if (strpos($routePath, '/index.php') === 0) {
     $routePath = substr($routePath, 10) ?: '/';
+} elseif (preg_match('#/index\.php$#i', $routePath)) {
+    $routePath = preg_replace('#/index\.php$#i', '', $routePath) ?: '/';
 }
 $routePath = '/' . ltrim($routePath, '/');
 if ($routePath === '/' && defined('BLOGGER_BRIDGE_ROUTE') && BLOGGER_BRIDGE_ROUTE !== '/') {
@@ -63,26 +65,35 @@ if (!Database::hasAnyUsers() || !Database::hasAnyBlogs()) {
     exit;
 }
 
-// Multi-blog detection: supports direct /{blog-slug}/... (e.g. /temalar, /temalar/admin) AND legacy /b/{blog-slug}/...
+// Multi-blog detection: supports configured domain/subdomain, direct /{blog-slug}/..., and legacy /b/{blog-slug}/...
 $blog = null;
-if (preg_match('#^/b/([a-z0-9\-]+)(/.*)?$#i', $routePath, $bm)) {
-    $foundBlog = Blog::getBlogBySlug($bm[1]);
-    if ($foundBlog) {
-        $blog = $foundBlog;
-        $routePath = !empty($bm[2]) ? $bm[2] : '/';
-    }
-} elseif (preg_match('#^/([a-z0-9\-]+)(/.*)?$#i', $routePath, $sm)) {
-    $firstSeg = strtolower($sm[1]);
-    if (!in_array($firstSeg, Blog::reservedBlogSlugs(), true) && !preg_match('/^\d{4}$/', $firstSeg)) {
-        $foundBlog = Blog::getBlogBySlug($firstSeg);
-        if ($foundBlog && empty($foundBlog['is_primary'])) {
+$domainBlog = !Helpers::isLocalHost() ? Blog::getBlogByDomain((string)($_SERVER['HTTP_HOST'] ?? '')) : null;
+if ($domainBlog && empty($domainBlog['is_primary'])) {
+    $blog = $domainBlog;
+    Helpers::setDomainMatchedBlogId((int)$blog['id']);
+} else {
+    if (preg_match('#^/b/([a-z0-9\-]+)(/.*)?$#i', $routePath, $bm)) {
+        $foundBlog = Blog::getBlogBySlug($bm[1]);
+        if ($foundBlog) {
             $blog = $foundBlog;
-            $routePath = !empty($sm[2]) ? $sm[2] : '/';
+            $routePath = !empty($bm[2]) ? $bm[2] : '/';
+        }
+    } elseif (preg_match('#^/([a-z0-9\-]+)(/.*)?$#i', $routePath, $sm)) {
+        $firstSeg = strtolower($sm[1]);
+        if (!in_array($firstSeg, Blog::reservedBlogSlugs(), true) && !preg_match('/^\d{4}$/', $firstSeg)) {
+            $foundBlog = Blog::getBlogBySlug($firstSeg);
+            if ($foundBlog && empty($foundBlog['is_primary'])) {
+                $blog = $foundBlog;
+                $routePath = !empty($sm[2]) ? $sm[2] : '/';
+            }
         }
     }
-}
-if (!$blog) {
-    $blog = Blog::getPrimaryBlog();
+    if (!$blog) {
+        $blog = $domainBlog ?: Blog::getPrimaryBlog();
+        if ($domainBlog && $blog && (int)$blog['id'] === (int)$domainBlog['id']) {
+            Helpers::setDomainMatchedBlogId((int)$blog['id']);
+        }
+    }
 }
 
 // Clean extensionless dispatch for BOTH /admin/... and /{blog-slug}/admin/...
@@ -92,7 +103,9 @@ if ($trimmedRoute === '/install') {
     exit;
 }
 if ($trimmedRoute === '/admin' || preg_match('#^/admin/(posts|stats|activity|comments|earnings|pages|layout|theme|settings|reading)$#', $trimmedRoute, $am)) {
-    $_GET['blog_id'] = (int)$blog['id'];
+    if (empty($_GET['blog_id'])) {
+        $_GET['blog_id'] = (int)$blog['id'];
+    }
     if (!empty($am[1])) {
         $_GET['section'] = $am[1];
     }
@@ -100,13 +113,17 @@ if ($trimmedRoute === '/admin' || preg_match('#^/admin/(posts|stats|activity|com
     exit;
 }
 if ($trimmedRoute === '/admin/logout') {
-    $_GET['blog_id'] = (int)$blog['id'];
+    if (empty($_GET['blog_id'])) {
+        $_GET['blog_id'] = (int)$blog['id'];
+    }
     $_GET['logout'] = '1';
     require __DIR__ . '/admin/index.php';
     exit;
 }
 if (preg_match('#^/admin/editor(?:/(.*))?$#', $trimmedRoute, $em)) {
-    $_GET['blog_id'] = (int)$blog['id'];
+    if (empty($_GET['blog_id'])) {
+        $_GET['blog_id'] = (int)$blog['id'];
+    }
     if (isset($em[1])) {
         $_GET['editor_path'] = trim($em[1], '/');
     }
@@ -114,13 +131,19 @@ if (preg_match('#^/admin/editor(?:/(.*))?$#', $trimmedRoute, $em)) {
     exit;
 }
 if ($trimmedRoute === '/admin/preview') {
-    $_GET['blog_id'] = (int)$blog['id'];
+    if (empty($_GET['blog_id'])) {
+        $_GET['blog_id'] = (int)$blog['id'];
+    }
     require __DIR__ . '/admin/preview.php';
     exit;
 }
 if ($trimmedRoute === '/admin/api') {
-    $_GET['blog_id'] = (int)$blog['id'];
-    $_REQUEST['blog_id'] = (int)$blog['id'];
+    if (empty($_GET['blog_id'])) {
+        $_GET['blog_id'] = (int)$blog['id'];
+    }
+    if (empty($_REQUEST['blog_id'])) {
+        $_REQUEST['blog_id'] = (int)$blog['id'];
+    }
     require __DIR__ . '/admin/api.php';
     exit;
 }
@@ -1337,7 +1360,7 @@ if ($cleanRoute === '/subscribe/confirm') {
     $viewMode = 'home';
     $totalPosts = Blog::countPosts((int)$blog['id'], ['type' => 'post', 'status' => 'published']);
     $posts = Blog::getPosts((int)$blog['id'], ['type' => 'post', 'status' => 'published', 'limit' => $perPage]);
-} elseif ($routePath === '/' || $routePath === '') {
+} elseif ($routePath === '/' || $routePath === '' || preg_match('#^/(?:yayinlar|yayınlar)/?$#iu', $routePath)) {
     $viewMode = 'home';
     $totalPosts = Blog::countPosts((int)$blog['id'], ['type' => 'post', 'status' => 'published']);
     $posts = Blog::getPosts((int)$blog['id'], [
@@ -1347,25 +1370,6 @@ if ($cleanRoute === '/subscribe/confirm') {
         'offset' => ($currentPage - 1) * $perPage
     ]);
     Blog::recordPageview((int)$blog['id'], 0, '/');
-} elseif (preg_match('#^/p/([^/]+?)(?:\.html)?/?$#', $routePath, $m)) {
-    $singlePost = Blog::getPostBySlug((int)$blog['id'], $m[1], 'page');
-    if (!$singlePost) {
-        $singlePost = Blog::getPostBySlug((int)$blog['id'], $m[1], 'post');
-    }
-    if ($singlePost) {
-        $viewMode = ($singlePost['type'] === 'page') ? 'page' : 'post';
-        $pageTitle = $singlePost['title'] . ' - ' . $blog['title'];
-        $metaDesc = $singlePost['search_description'] ?: $singlePost['excerpt'];
-        $isUnlistedPost = (($singlePost['status'] ?? '') === 'unlisted');
-        if ($isUnlistedPost && !headers_sent()) {
-            header('X-Robots-Tag: noindex, nofollow');
-        }
-        $adjacent = ($viewMode === 'post' && !$isUnlistedPost) ? Blog::getAdjacentPosts((int)$blog['id'], $singlePost) : ['older' => null, 'newer' => null];
-        $comments = Blog::getCommentsForPost((int)$singlePost['id']);
-        Blog::recordPageview((int)$blog['id'], (int)$singlePost['id'], $routePath);
-    } else {
-        $viewMode = '404';
-    }
 } elseif (preg_match('#^/(?:search/label|kategori)/(.+?)/?$#', $routePath, $lm)) {
     $catName = trim(rawurldecode($lm[1]));
     $viewMode = 'label';
@@ -1394,7 +1398,7 @@ if ($cleanRoute === '/subscribe/confirm') {
         'offset' => ($currentPage - 1) * $perPage
     ]);
     Blog::recordPageview((int)$blog['id'], 0, $routePath);
-} elseif (preg_match('#^/(\d{4})(?:/(\d{2}))?/?$#', $routePath, $m)) {
+} elseif (preg_match('#^/(?:(?:yayinlar|yayınlar)/)?(\d{4})(?:/(\d{2}))?/?$#iu', $routePath, $m)) {
     $year = (int)$m[1];
     $month = !empty($m[2]) ? (int)$m[2] : null;
     $viewMode = 'archive';
@@ -1412,7 +1416,7 @@ if ($cleanRoute === '/subscribe/confirm') {
     ]);
     Blog::recordPageview((int)$blog['id'], 0, $routePath);
 } else {
-    // 1. Try configured Page permalink structure first (e.g. /sayfa/hakkinda, /page/hakkinda, /hakkinda)
+    // 1. Try configured Page permalink structure first (e.g. /p/hakkinda, /sayfa/hakkinda, /hakkinda)
     $pageMatched = Helpers::matchPagePermalinkPath($blog, $routePath);
     if ($pageMatched) {
         if (!empty($pageMatched['id'])) {
@@ -1422,21 +1426,9 @@ if ($cleanRoute === '/subscribe/confirm') {
         }
     }
 
-    // 2. Try configured Post permalink structure, then classic Blogger & fallback formats
+    // 2. Try configured Post permalink structure (strictly matching Settings → Permalinks)
     if (!$singlePost) {
         $matched = Helpers::matchPermalinkPath($blog, $routePath);
-        if (!$matched && preg_match('#^/(\d{4})/(\d{2})(?:/(\d{2}))?/([^/]+?)(?:\.html)?/?$#', $routePath, $cm)) {
-            $matched = ['id' => 0, 'slug' => $cm[4], 'ym' => $cm[1] . '-' . $cm[2]];
-        }
-        if (!$matched && preg_match('#^/post/(\d+)/?$#', $routePath, $pm)) {
-            $matched = ['id' => (int)$pm[1], 'slug' => '', 'ym' => null];
-        }
-        if (!$matched && preg_match('#^/([^/]+?)(?:\.html)?/?$#', $routePath, $sm)) {
-            $matched = ['id' => 0, 'slug' => $sm[1], 'ym' => null];
-        }
-        if (!$matched && preg_match('#/([^/]+?)(?:\.html)?/?$#', $routePath, $lastSeg)) {
-            $matched = ['id' => 0, 'slug' => $lastSeg[1], 'ym' => null];
-        }
         if ($matched) {
             if (!empty($matched['id'])) {
                 $singlePost = Blog::getPostByIdPublished((int)$blog['id'], (int)$matched['id'], 'post');
@@ -1445,13 +1437,62 @@ if ($cleanRoute === '/subscribe/confirm') {
                 if (!$singlePost && !empty($matched['ym'])) {
                     $singlePost = Blog::getPostBySlug((int)$blog['id'], $matched['slug'], 'post', null);
                 }
+            }
+        }
+    }
+
+    // 3. Fallback matchers for legacy / switched permalink structures (including legacy /yayinlar/... links -> 301 to canonical)
+    if (!$singlePost) {
+        $contentRoute = Helpers::stripYayinlarPrefix($routePath);
+        $fb = null;
+        $preferType = 'post';
+        if (preg_match('#^/(?:p|sayfa)/([^/]+?)(?:\.html)?/?$#i', $contentRoute, $pm)) {
+            $fb = ['id' => 0, 'slug' => $pm[1], 'ym' => null];
+            $preferType = 'page';
+        } elseif (preg_match('#^/(\d{4})/(\d{2})(?:/(\d{2}))?/([^/]+?)(?:\.html)?/?$#i', $contentRoute, $cm)) {
+            $fb = ['id' => 0, 'slug' => $cm[4], 'ym' => $cm[1] . '-' . $cm[2]];
+        } elseif (preg_match('#^/post/(\d+)/?$#i', $contentRoute, $im)) {
+            $fb = ['id' => (int)$im[1], 'slug' => '', 'ym' => null];
+        } elseif (preg_match('#^/([^/]+?)(?:\.html)?/?$#i', $contentRoute, $sm)) {
+            $fb = ['id' => 0, 'slug' => $sm[1], 'ym' => null];
+        } elseif (preg_match('#/([^/]+?)(?:\.html)?/?$#i', $contentRoute, $lastSeg)) {
+            $fb = ['id' => 0, 'slug' => $lastSeg[1], 'ym' => null];
+        }
+        if ($fb) {
+            if (!empty($fb['id'])) {
+                $singlePost = Blog::getPostByIdPublished((int)$blog['id'], (int)$fb['id'], 'post');
                 if (!$singlePost) {
-                    $singlePost = Blog::getPostBySlug((int)$blog['id'], $matched['slug'], 'page');
+                    $singlePost = Blog::getPostByIdPublished((int)$blog['id'], (int)$fb['id'], 'page');
+                }
+            } elseif (!empty($fb['slug'])) {
+                $otherType = ($preferType === 'page') ? 'post' : 'page';
+                $singlePost = Blog::getPostBySlug((int)$blog['id'], $fb['slug'], $preferType, $fb['ym']);
+                if (!$singlePost && !empty($fb['ym'])) {
+                    $singlePost = Blog::getPostBySlug((int)$blog['id'], $fb['slug'], $preferType, null);
+                }
+                if (!$singlePost) {
+                    $singlePost = Blog::getPostBySlug((int)$blog['id'], $fb['slug'], $otherType);
                 }
             }
         }
     }
+
     if ($singlePost) {
+        // Canonical 301 redirect only when NOT executed via a directory bridge (prevents .html stub redirect loops on KSWEB)
+        $reqMethod = strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET'));
+        $isAjaxReq = (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower((string)$_SERVER['HTTP_X_REQUESTED_WITH']) === 'xmlhttprequest');
+        if (!defined('BLOGGER_BRIDGE_ROUTE') && in_array($reqMethod, ['GET', 'HEAD'], true) && !$isAjaxReq && empty($_GET['no_canonical_redirect']) && empty($_GET['route']) && !headers_sent()) {
+            $canonicalRel = Helpers::postUrl($blog, $singlePost);
+            $canonicalPathOnly = rawurldecode((string)(parse_url($canonicalRel, PHP_URL_PATH) ?: '/'));
+            $actualPathOnly = rawurldecode((string)($parsedUrl['path'] ?? '/'));
+            if (rtrim($actualPathOnly, '/') !== rtrim($canonicalPathOnly, '/')) {
+                $qs = (string)($parsedUrl['query'] ?? '');
+                $redirUrl = $canonicalRel . ($qs !== '' ? ('?' . $qs) : '');
+                header('Location: ' . $redirUrl, true, 301);
+                exit;
+            }
+        }
+
         $viewMode = ($singlePost['type'] === 'page') ? 'page' : 'post';
         $pageTitle = $singlePost['title'] . ' - ' . $blog['title'];
         $metaDesc = $singlePost['search_description'] ?: $singlePost['excerpt'];
@@ -1468,12 +1509,26 @@ if ($cleanRoute === '/subscribe/confirm') {
 }
 
 if ($viewMode === '404') {
+    // Serve real static non-bridge .html files (e.g. search console verification files) if present on disk
+    $cleanRelHtml = ltrim($routePath, '/');
+    if (preg_match('/\.html$/i', $cleanRelHtml) && strpos($cleanRelHtml, '..') === false) {
+        $staticHtmlFile = BLOGGER_ROOT . '/' . $cleanRelHtml;
+        if (is_file($staticHtmlFile) && is_readable($staticHtmlFile)) {
+            $rawStaticHtml = (string)@file_get_contents($staticHtmlFile);
+            if (strpos($rawStaticHtml, '<!-- BLOGGER_AUTO_BRIDGE -->') === false) {
+                header('Content-Type: text/html; charset=UTF-8');
+                echo $rawStaticHtml;
+                exit;
+            }
+        }
+    }
     http_response_code(404);
     $pageTitle = 'Sayfa Bulunamadı - ' . $blog['title'];
 }
 
 $totalPages = max(1, (int)ceil($totalPosts / $perPage));
 $isPreview = false;
+$canonicalUrl = ($viewMode !== '404') ? Helpers::canonicalUrlForView($blog, $viewMode, $singlePost, $routePath) : '';
 $GLOBALS['shb_current_post'] = $singlePost;
 
 // Render imported / custom Blogger XML template if enabled (even if empty — 1-to-1 with Blogger!)
@@ -1495,6 +1550,7 @@ if ($useCustomTpl) {
         'currentPage' => $currentPage,
         'totalPages' => $totalPages,
         'isPreview' => $isPreview,
+        'canonicalUrl' => $canonicalUrl,
     ]);
     exit;
 }

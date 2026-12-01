@@ -36,6 +36,28 @@ class Blog
         return $blog ? self::hydrateBlog($blog) : null;
     }
 
+    public static function getBlogByDomain(string $host): ?array
+    {
+        $normReq = Helpers::normalizeHost($host);
+        if ($normReq === '' || Helpers::isIpOrLocalHost($normReq)) {
+            return null;
+        }
+        $reqNoPort = preg_replace('/:\d+$/', '', $normReq);
+        $all = self::getAllBlogs();
+        foreach ($all as $row) {
+            $hydrated = self::hydrateBlog($row);
+            $dom = Helpers::normalizeHost((string)($hydrated['settings_arr']['canonical_domain'] ?? ''));
+            if ($dom === '' || Helpers::isIpOrLocalHost($dom)) {
+                continue;
+            }
+            $domNoPort = preg_replace('/:\d+$/', '', $dom);
+            if ($dom === $normReq || $domNoPort === $reqNoPort) {
+                return $hydrated;
+            }
+        }
+        return null;
+    }
+
     public static function hydrateBlog(array $blog): array
     {
         $blog['settings_arr'] = json_decode($blog['settings'] ?: '{}', true) ?: [];
@@ -114,7 +136,6 @@ class Blog
 
         $primary = self::getPrimaryBlog();
         $now = date('Y-m-d H:i:s');
-        $newId = Database::generateBlogId();
         $baseSettings = $primary ? ($primary['settings_arr'] ?? []) : [];
         $baseSettings['meta_description'] = trim($description);
         $baseSettings['comment_form_message'] = '';
@@ -123,9 +144,8 @@ class Blog
         $baseSettings['custom_template_xml'] = '';
         $baseSettings['hide_header'] = 0;
         $baseSettings['hide_blog_posts'] = 0;
-        $stmt = $pdo->prepare("INSERT INTO blogs (id, slug, title, description, language, theme_id, theme_config, custom_css, custom_head, custom_footer, settings, is_primary, created_at) VALUES (?, ?, ?, ?, 'tr', 'contempo', ?, '', '', '', ?, 0, ?)");
+        $stmt = $pdo->prepare("INSERT INTO blogs (slug, title, description, language, theme_id, theme_config, custom_css, custom_head, custom_footer, settings, is_primary, created_at) VALUES (?, ?, ?, 'tr', 'contempo', ?, '', '', '', ?, 0, ?)");
         $stmt->execute([
-            $newId,
             $cleanSlug,
             trim($title),
             trim($description),
@@ -133,6 +153,7 @@ class Blog
             json_encode($baseSettings, JSON_UNESCAPED_UNICODE),
             $now
         ]);
+        $newId = (int)$pdo->lastInsertId();
 
         // Minimal clean starter gadgets
         $defaults = [

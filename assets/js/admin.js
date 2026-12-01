@@ -65,6 +65,23 @@
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+  const splitFileName = (name) => {
+    const raw = String(name || '').trim();
+    const dot = raw.lastIndexOf('.');
+    if (dot > 0 && dot < raw.length - 1) {
+      return { base: raw.slice(0, dot), ext: raw.slice(dot).toLowerCase() };
+    }
+    return { base: raw || 'dosya', ext: '' };
+  };
+
+  async function uploadMediaWithName(file, customName) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const cleaned = String(customName || '').trim();
+    if (cleaned) fd.append('custom_name', cleaned);
+    return apiPost('upload_media', fd, true);
+  }
+
   // Official Google Material Symbols Outlined SVG paths (fonts.google.com/icons)
   const MS_PATHS = {
     comment: 'M240-400h480v-80H240v80Zm0-120h480v-80H240v80Zm0-120h480v-80H240v80ZM880-80 720-240H160q-33 0-56.5-23.5T80-320v-480q0-33 23.5-56.5T160-880h640q33 0 56.5 23.5T880-800v720ZM160-320h594l46 45v-525H160v480Z',
@@ -505,6 +522,7 @@
       state.blogUrl = data.blog_url;
       if (data.admin_base) state.adminBase = data.admin_base;
       if (data.base_url) state.baseUrl = data.base_url;
+      state.prettyUrlsActive = data.pretty_urls_active !== false;
       state.blogs = data.blogs;
       state.themes = data.themes;
       state.user = data.user;
@@ -727,7 +745,7 @@
             const thumbHtml = p.thumb
               ? `<img src="${esc(p.thumb)}" alt="">${p.is_yt_thumb ? '<span class="yt-thumb-dot" aria-hidden="true"><svg viewBox="0 0 24 24" width="11" height="11"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>' : ''}`
               : `<span>${esc((p.title || 'B').charAt(0).toUpperCase())}</span>`;
-            const editorUrl = `${adminBase()}/editor/${isPage ? 'page/' : ''}${encodeURIComponent(p.slug || String(p.id))}`;
+            const editorUrl = `${adminBase()}/editor/?id=${p.id}`;
             const catsHtml = (!isPage && Array.isArray(p.labels_arr) && p.labels_arr.length)
               ? p.labels_arr.map((cat) => `<button type="button" class="chip-label clickable" data-filter-cat="${esc(cat)}">${esc(cat)}</button>`).join('')
               : '';
@@ -2007,22 +2025,62 @@
           bodyHtml: `
             <div class="field"><label>Blog Başlığı</label><input type="text" id="hwTitle" value="${esc(state.blog.title)}"></div>
             <div class="field"><label>Blog Açıklaması</label><textarea id="hwDesc" rows="2">${esc(state.blog.description || '')}</textarea></div>
-            <div class="field"><label>Logo Resmi URL</label><input type="text" id="hwImg" value="${esc(s.header_image || '')}" placeholder="https://... veya yüklenen resim yolu"></div>
+            <div class="field">
+              <label>Cihazdan Logo Resmi Yükle — İsteğe bağlı</label>
+              <input type="file" id="hwImgFile" accept="image/*">
+              <div class="file-rename-box" id="hwImgRenameBox" style="display:none;">
+                <img id="hwImgFilePrev" class="file-preview-thumb" src="" alt="" style="object-fit:contain;background:#fff;">
+                <div class="file-rename-col">
+                  <label for="hwImgCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
+                  <div class="file-rename-input-row">
+                    <input type="text" id="hwImgCustomName" placeholder="logo">
+                    <span class="file-ext-pill" id="hwImgExtPill">.png</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="field"><label>veya Logo Resmi URL</label><input type="text" id="hwImg" value="${esc(s.header_image || '')}" placeholder="https://... veya yüklenen resim yolu"></div>
           `,
           footerHtml: `<button class="btn-outline" id="hwCancel">İptal</button><button class="btn-orange" id="hwSave">Kaydet</button>`
         });
+        const hwFileIn = document.getElementById('hwImgFile');
+        if (hwFileIn) {
+          hwFileIn.onchange = () => {
+            const f = hwFileIn.files && hwFileIn.files[0];
+            const box = document.getElementById('hwImgRenameBox');
+            if (!f || !box) { if (box) box.style.display = 'none'; return; }
+            const parts = splitFileName(f.name);
+            const customIn = document.getElementById('hwImgCustomName');
+            const extEl = document.getElementById('hwImgExtPill');
+            const prevEl = document.getElementById('hwImgFilePrev');
+            if (customIn) customIn.value = parts.base;
+            if (extEl) extEl.textContent = parts.ext || '';
+            if (prevEl) prevEl.src = URL.createObjectURL(f);
+            box.style.display = 'flex';
+            if (customIn) { customIn.focus(); customIn.select(); }
+          };
+        }
         document.getElementById('hwCancel').onclick = closeModal;
         document.getElementById('hwSave').onclick = async () => {
-          const res = await apiPost('save_settings', {
-            title: document.getElementById('hwTitle').value,
-            description: document.getElementById('hwDesc').value,
-            settings: { header_image: document.getElementById('hwImg').value.trim() }
-          });
-          state.blog = res.blog;
-          document.getElementById('currentBlogTitle').textContent = state.blog.title;
-          closeModal();
-          toast('Üstbilgi güncellendi.');
-          renderLayoutSection();
+          try {
+            let finalHeaderImg = document.getElementById('hwImg').value.trim();
+            if (hwFileIn && hwFileIn.files && hwFileIn.files[0]) {
+              toast('Logo yükleniyor...');
+              const customName = (document.getElementById('hwImgCustomName') || {}).value || '';
+              const up = await uploadMediaWithName(hwFileIn.files[0], customName);
+              finalHeaderImg = up.url;
+            }
+            const res = await apiPost('save_settings', {
+              title: document.getElementById('hwTitle').value,
+              description: document.getElementById('hwDesc').value,
+              settings: { header_image: finalHeaderImg }
+            });
+            state.blog = res.blog;
+            document.getElementById('currentBlogTitle').textContent = state.blog.title;
+            closeModal();
+            toast('Üstbilgi güncellendi.');
+            renderLayoutSection();
+          } catch (err) { toast(err.message); }
         };
       }; });
 
@@ -2285,7 +2343,21 @@
       extraFields = `<div class="field"><label>${gType === 'Attribution' ? 'Telif Hakkı / Altbilgi HTML' : 'Metin / HTML İçeriği'}</label><textarea id="gContent" rows="5">${esc(cfg.content || '')}</textarea></div>`;
     } else if (gType === 'Image') {
       extraFields = `
-        <div class="field"><label>Resim URL</label><input type="text" id="gImgUrl" value="${esc(cfg.image_url || '')}"></div>
+        <div class="field">
+          <label>Cihazdan Resim Yükle — İsteğe bağlı</label>
+          <input type="file" id="gImgFile" accept="image/*">
+          <div class="file-rename-box" id="gImgRenameBox" style="display:none;">
+            <img id="gImgFilePrev" class="file-preview-thumb" src="" alt="">
+            <div class="file-rename-col">
+              <label for="gImgCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
+              <div class="file-rename-input-row">
+                <input type="text" id="gImgCustomName" placeholder="dosya-adi">
+                <span class="file-ext-pill" id="gImgExtPill">.png</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="field"><label>veya Resim URL</label><input type="text" id="gImgUrl" value="${esc(cfg.image_url || '')}" placeholder="https://..."></div>
         <div class="field"><label>Bağlantı URL — İsteğe bağlı</label><input type="text" id="gLink" value="${esc(cfg.link || '')}"></div>
         <div class="field"><label>Altyazı</label><input type="text" id="gCaption" value="${esc(cfg.caption || '')}"></div>
       `;
@@ -2677,6 +2749,23 @@
       footerHtml: `${g.id ? `<button type="button" class="btn-danger" id="gDelete" style="margin-right:auto;display:inline-flex;align-items:center;gap:5px;">${msIcon('delete', 16)} Kaldır</button>` : ''}<button class="btn-outline" id="gCancel">İptal</button><button class="btn-orange" id="gSave">Kaydet</button>`
     });
     const gDelBtn = document.getElementById('gDelete');
+    const gImgFileIn = document.getElementById('gImgFile');
+    if (gImgFileIn) {
+      gImgFileIn.onchange = () => {
+        const f = gImgFileIn.files && gImgFileIn.files[0];
+        const box = document.getElementById('gImgRenameBox');
+        if (!f || !box) { if (box) box.style.display = 'none'; return; }
+        const parts = splitFileName(f.name);
+        const nameIn = document.getElementById('gImgCustomName');
+        const extEl = document.getElementById('gImgExtPill');
+        const prevEl = document.getElementById('gImgFilePrev');
+        if (nameIn) nameIn.value = parts.base;
+        if (extEl) extEl.textContent = parts.ext || '';
+        if (prevEl) prevEl.src = URL.createObjectURL(f);
+        box.style.display = 'flex';
+        if (nameIn) { nameIn.focus(); nameIn.select(); }
+      };
+    }
     if (gDelBtn) {
       gDelBtn.onclick = async () => {
         const isXml = !!parseInt((state.blog.settings_arr || {}).use_custom_template || 0, 10);
@@ -2782,7 +2871,15 @@
       newCfg.custom_css = (rawCss.trim() === defaultWidgetCss.trim()) ? '' : rawCss;
       if (gType === 'HTML' || gType === 'Text' || gType === 'Attribution' || gType === 'AdSense') newCfg.content = document.getElementById('gContent').value;
       if (gType === 'Image') {
-        newCfg.image_url = document.getElementById('gImgUrl').value.trim();
+        const gImgFileEl = document.getElementById('gImgFile');
+        let finalImgUrl = document.getElementById('gImgUrl').value.trim();
+        if (gImgFileEl && gImgFileEl.files && gImgFileEl.files[0]) {
+          toast('Resim yükleniyor...');
+          const gImgNameEl = document.getElementById('gImgCustomName');
+          const up = await uploadMediaWithName(gImgFileEl.files[0], gImgNameEl ? gImgNameEl.value : '');
+          finalImgUrl = up.url;
+        }
+        newCfg.image_url = finalImgUrl;
         newCfg.link = document.getElementById('gLink').value.trim();
         newCfg.caption = document.getElementById('gCaption').value.trim();
       }
@@ -4178,7 +4275,7 @@
           ${ico('edit')}
           <div class="setting-info">
             <div class="setting-label">Blog bilgileri</div>
-            <div class="setting-value">${esc(b.title)}${b.description ? ' · ' + esc(b.description.slice(0, 80)) : ''} · Kimlik: <code>${esc(b.id)}</code></div>
+            <div class="setting-value">${esc(b.title)}${b.description ? ' · ' + esc(b.description.slice(0, 80)) : ''}</div>
           </div>
           <span class="setting-action">${msIcon('chevron_right', 18)}</span>
         </div>
@@ -4328,6 +4425,13 @@
 
     if (canUrls) {
       const canEditSlug = isAdm && !parseInt(b.is_primary, 10);
+      const domCanonical = s.canonical_domain || '';
+      const isLocalHostJs = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|192\.168\.|10\.)/i.test(location.hostname || '');
+      const domScheme = (location.protocol === 'https:' || (!isLocalHostJs && (s.https_enabled || s.https_redirect))) ? 'https' : 'http';
+      const blogAddressDisp = domCanonical
+        ? `${domScheme}://${domCanonical}/`
+        : ((state.baseUrl || location.origin).replace(/\/$/, '') + (parseInt(b.is_primary, 10) ? '/' : '/' + b.slug + '/'));
+
       groupsHtml.push(`
       <div class="settings-group">
         <div class="settings-group-title">${msIcon('link', 16)} Yayınlama, URL ve RSS</div>
@@ -4335,9 +4439,17 @@
           ${ico('open_in_new')}
           <div class="setting-info">
             <div class="setting-label">Blog Adresi</div>
-            <div class="setting-value">${esc((state.baseUrl || location.origin).replace(/\/$/, '') + (parseInt(b.is_primary, 10) ? '/' : '/' + b.slug + '/'))}</div>
+            <div class="setting-value">${esc(blogAddressDisp)}</div>
           </div>
           ${canEditSlug ? `<span class="setting-action">${msIcon('edit', 16)}${msIcon('chevron_right', 18)}</span>` : ''}
+        </div>
+        <div class="setting-row" id="editBlogDomainRow">
+          ${ico('public')}
+          <div class="setting-info">
+            <div class="setting-label">Alan adı (Domain / Subdomain)</div>
+            <div class="setting-value">${esc(domCanonical || 'Varsayılan (mevcut alan adı)')}</div>
+          </div>
+          <span class="setting-action">${msIcon('chevron_right', 18)}</span>
         </div>
         <div class="setting-row" id="editPermalinksRow">
           ${ico('link')}
@@ -4358,8 +4470,8 @@
         <div class="setting-row" id="syncRoutesRow">
           ${ico('sync')}
           <div class="setting-info">
-            <div class="setting-label">URL köprülerini yenile</div>
-            <div class="setting-value">Yayın, sayfa, kategori ve RSS yollarını senkronize et</div>
+            <div class="setting-label">Kalıcı bağlantıları ve SEO dosyalarını yenile</div>
+            <div class="setting-value">Seçili kalıcı bağlantı yapısına göre URL köprülerini, sitemap.xml ve RSS dosyalarını senkronize et</div>
           </div>
           <span class="setting-action">${msIcon('sync', 16)}${msIcon('chevron_right', 18)}</span>
         </div>
@@ -4649,13 +4761,15 @@
     bindClick('manageProtectedFilesRow', openProtectedFilesModal);
     bindClick('editComingSoonRow', openComingSoonModal);
     bindClick('manageRedirectsRow', () => openRedirectsModal('redirects'));
+    bindClick('editBlogDomainRow', openBlogDomainModal);
     bindClick('editPermalinksRow', () => openPermalinksModal('post'));
     bindClick('editRssRow', openRssModal);
     bindClick('syncRoutesRow', async () => {
       try {
-        toast('URL köprüleri oluşturuluyor...');
+        toast('Kalıcı bağlantılar ve SEO dosyaları yenileniyor...');
         const res = await apiPost('sync_routes', {});
-        toast(`URL köprüleri yenilendi! ${res.created} yeni yol hazırlandı.`);
+        const cleanedTxt = res.cleaned > 0 ? ` · ${res.cleaned} eski bağlantı temizlendi` : '';
+        toast(`Kalıcı bağlantılar ve SEO dosyaları yenilendi (${res.created || 0} yol)${cleanedTxt}.`);
       } catch (err) { toast('Hata: ' + err.message); }
     });
     bindClick('editSmtpRow', openSmtpModal);
@@ -4901,6 +5015,7 @@
           }
         });
         state.blog = res.blog;
+        if (res.base_url) state.baseUrl = res.base_url;
         closeModal();
         toast('HTTPS ayarları kaydedildi.');
         renderSettingsSection();
@@ -5440,10 +5555,6 @@
     openModal({
       title: 'Blog Bilgileri',
       bodyHtml: `
-        <div class="field">
-          <label>Blog Kimliği</label>
-          <input type="text" value="${esc(b.id)}" disabled style="background:#f1f3f4;font-family:'Roboto Mono',Consolas,monospace;">
-        </div>
         <div class="field">
           <label>Başlık</label>
           <input type="text" id="biTitle" value="${esc(b.title || '')}" required>
@@ -6027,6 +6138,16 @@
           <label>Cihazdan Favicon Dosyası Yükle</label>
           <input type="file" id="favFileInput" accept=".ico,.png,.svg,.webp,.jpg,.jpeg,image/*">
           <small style="color:var(--muted);display:block;margin-top:4px;">ICO, PNG, SVG veya WEBP formatında kare bir görsel seçin.</small>
+          <div class="file-rename-box" id="favRenameBox" style="display:none;">
+            <img id="favFilePrev" class="file-preview-thumb" src="" alt="" style="object-fit:contain;background:#fff;">
+            <div class="file-rename-col">
+              <label for="favCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
+              <div class="file-rename-input-row">
+                <input type="text" id="favCustomName" placeholder="favicon">
+                <span class="file-ext-pill" id="favExtPill">.png</span>
+              </div>
+            </div>
+          </div>
         </div>
         <div class="field">
           <label>veya Simge URL Adresi</label>
@@ -6035,6 +6156,23 @@
       `,
       footerHtml: `${cur ? '<button class="btn-outline" id="favReset">Varsayılana Dön</button>' : ''}<button class="btn-outline" id="favCancel">İptal</button><button class="btn-orange" id="favSave">Kaydet</button>`
     });
+    const favFileEl = document.getElementById('favFileInput');
+    if (favFileEl) {
+      favFileEl.onchange = () => {
+        const f = favFileEl.files && favFileEl.files[0];
+        const box = document.getElementById('favRenameBox');
+        if (!f || !box) { if (box) box.style.display = 'none'; return; }
+        const parts = splitFileName(f.name);
+        const nameIn = document.getElementById('favCustomName');
+        const extEl = document.getElementById('favExtPill');
+        const prevEl = document.getElementById('favFilePrev');
+        if (nameIn) nameIn.value = parts.base;
+        if (extEl) extEl.textContent = parts.ext || '';
+        if (prevEl) prevEl.src = URL.createObjectURL(f);
+        box.style.display = 'flex';
+        if (nameIn) { nameIn.focus(); nameIn.select(); }
+      };
+    }
     document.getElementById('favCancel').onclick = closeModal;
     const resetBtn = document.getElementById('favReset');
     if (resetBtn) resetBtn.onclick = async () => {
@@ -6052,9 +6190,8 @@
         const fileEl = document.getElementById('favFileInput');
         if (fileEl.files && fileEl.files[0]) {
           toast('Favicon yükleniyor...');
-          const fd = new FormData();
-          fd.append('file', fileEl.files[0]);
-          const up = await apiPost('upload_media', fd, true);
+          const customName = (document.getElementById('favCustomName') || {}).value || '';
+          const up = await uploadMediaWithName(fileEl.files[0], customName);
           finalUrl = up.url;
         }
         const res = await apiPost('save_settings', { settings: { favicon: finalUrl } });
@@ -6134,15 +6271,57 @@
 
   function getPagePermalinkPreviewLabel(s) {
     const mode = s.page_permalink_structure || 'p_clean';
+    const customPat = (s.page_permalink_custom_pattern || '/p/{slug}').replace(/^\/+/, '');
     const map = {
       blogger: 'Blogger Klasik — /p/hakkinda.html',
       p_clean: 'Kısa /p/ — /p/hakkinda',
       sayfa_clean: 'Türkçe /sayfa/ — /sayfa/hakkinda',
-      root_html: 'Kök HTML — /hakkinda.html',
-      root_clean: 'Sade Kök — /hakkinda',
-      custom: 'Özel Şablon — ' + (s.page_permalink_custom_pattern || '/p/{slug}')
+      root_html: 'Kısa HTML — /hakkinda.html',
+      root_clean: 'Sade — /hakkinda',
+      custom: 'Özel Şablon — /' + customPat
     };
     return map[mode] || map.p_clean;
+  }
+
+  function openBlogDomainModal() {
+    const s = state.blog.settings_arr || {};
+    const curDom = s.canonical_domain || '';
+
+    openModal({
+      title: 'Alan Adı Ayarı',
+      bodyHtml: `
+        <div class="field" style="margin-bottom:0;">
+          <label for="blogDomainInput">Ana domain veya subdomain</label>
+          <input type="text" id="blogDomainInput" value="${esc(curDom)}" placeholder="ornek.com veya blog.ornek.com">
+          <small style="color:var(--muted);display:block;margin-top:6px;">Bu blogun barındırılacağı ana domaini (ör. <code>ismailsevik.com</code>) veya subdomaini (ör. <code>blog.ismailsevik.com</code>) girin. Varsayılan alan adını kullanmak için boş bırakın.</small>
+        </div>
+      `,
+      footerHtml: `<button class="btn-outline" id="domCancel">İptal</button><button class="btn-orange" id="domSave">${msIcon('check', 16)} Kaydet</button>`
+    });
+
+    const domIn = document.getElementById('blogDomainInput');
+    const cleanHostJs = (v) => String(v || '').trim()
+      .replace(/^https?:\/\//i, '')
+      .replace(/[/?#].*$/, '')
+      .replace(/\.+$/, '')
+      .toLowerCase();
+
+    document.getElementById('domCancel').onclick = closeModal;
+    document.getElementById('domSave').onclick = async () => {
+      try {
+        const res = await apiPost('save_settings', {
+          settings: {
+            canonical_domain: cleanHostJs(domIn.value)
+          }
+        });
+        state.blog = res.blog;
+        if (res.base_url) state.baseUrl = res.base_url;
+        if (res.blog_url) state.blogUrl = res.blog_url;
+        closeModal();
+        toast('Alan adı ayarı kaydedildi.');
+        renderSettingsSection();
+      } catch (err) { toast('Kaydetme hatası: ' + err.message); }
+    };
   }
 
   function openPermalinksModal(initialTab = 'post') {
@@ -6152,6 +6331,8 @@
     const curPage = s.page_permalink_structure || 'p_clean';
     const patPage = s.page_permalink_custom_pattern || '/p/{slug}';
     const isPageTab = initialTab === 'page';
+    const b = state.blog || {};
+
     openModal({
       title: 'Kalıcı Bağlantılar',
       wide: true,
@@ -6161,44 +6342,151 @@
           <button type="button" class="tab-btn ${isPageTab ? 'active' : ''}" id="pmTabPage">Sayfa URL Yapısı</button>
         </div>
         <div id="pmPanePost" style="display:${!isPageTab ? 'block' : 'none'};">
+          <div style="background:#f8f9fa;border:1px solid var(--border-light);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:12.5px;">
+            <span style="color:var(--muted);">Önizleme:</span> <code id="pmLivePreview" style="color:#d84315;font-weight:600;word-break:break-all;"></code>
+          </div>
           <div class="field">
-            <label class="choice-row"><input type="radio" name="pmStruct" value="blogger_clean" ${curPost === 'blogger_clean' ? 'checked' : ''}><span><strong>Blogger Uzantısız</strong> <code>/2026/11/yayin-basligi</code></span></label>
-            <label class="choice-row"><input type="radio" name="pmStruct" value="blogger" ${curPost === 'blogger' ? 'checked' : ''}><span><strong>Blogger Klasik HTML</strong> <code>/2026/11/yayin-basligi.html</code></span></label>
-            <label class="choice-row"><input type="radio" name="pmStruct" value="ymd_clean" ${curPost === 'ymd_clean' ? 'checked' : ''}><span><strong>Yıl / Ay / Gün Uzantısız</strong> <code>/2026/11/26/yayin-basligi</code></span></label>
-            <label class="choice-row"><input type="radio" name="pmStruct" value="ymd" ${curPost === 'ymd' ? 'checked' : ''}><span><strong>Yıl / Ay / Gün HTML</strong> <code>/2026/11/26/yayin-basligi.html</code></span></label>
-            <label class="choice-row"><input type="radio" name="pmStruct" value="slug" ${curPost === 'slug' ? 'checked' : ''}><span><strong>Sade</strong> <code>/yayin-basligi</code></span></label>
+            <label class="choice-row"><input type="radio" name="pmStruct" value="blogger_clean" ${curPost === 'blogger_clean' ? 'checked' : ''}><span><strong>Blogger Uzantısız</strong> <code>/2026/12/yayin-basligi</code></span></label>
+            <label class="choice-row"><input type="radio" name="pmStruct" value="blogger" ${curPost === 'blogger' ? 'checked' : ''}><span><strong>Blogger Klasik HTML</strong> <code>/2026/12/yayin-basligi.html</code></span></label>
+            <label class="choice-row"><input type="radio" name="pmStruct" value="ymd_clean" ${curPost === 'ymd_clean' ? 'checked' : ''}><span><strong>Yıl / Ay / Gün Uzantısız</strong> <code>/2026/12/01/yayin-basligi</code></span></label>
+            <label class="choice-row"><input type="radio" name="pmStruct" value="ymd" ${curPost === 'ymd' ? 'checked' : ''}><span><strong>Yıl / Ay / Gün HTML</strong> <code>/2026/12/01/yayin-basligi.html</code></span></label>
+            <label class="choice-row"><input type="radio" name="pmStruct" value="slug" ${curPost === 'slug' ? 'checked' : ''}><span><strong>Sade Yazı Adı</strong> <code>/yayin-basligi</code></span></label>
             <label class="choice-row"><input type="radio" name="pmStruct" value="slug_html" ${curPost === 'slug_html' ? 'checked' : ''}><span><strong>Kısa HTML</strong> <code>/yayin-basligi.html</code></span></label>
             <label class="choice-row"><input type="radio" name="pmStruct" value="post_id" ${curPost === 'post_id' ? 'checked' : ''}><span><strong>Sayısal Kimlik</strong> <code>/post/123</code></span></label>
             <label class="choice-row"><input type="radio" name="pmStruct" value="custom" ${curPost === 'custom' ? 'checked' : ''}><span><strong>Özel Şablon</strong></span></label>
           </div>
-          <div class="field" style="margin-bottom:0;">
-            <label>Özel Yayın Şablonu — Etiketler: <code>{year}</code> <code>{month}</code> <code>{day}</code> <code>{slug}</code> <code>{id}</code></label>
+          <div class="field" style="margin-bottom:8px;">
+            <label>Özel Yayın Şablonu</label>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;">
+              ${['{year}', '{month}', '{day}', '{category}', '{slug}', '{id}'].map((t) => `<button type="button" class="btn-outline btn-sm" data-pm-tag="${t}" style="padding:2px 8px;font-size:11.5px;font-family:'Roboto Mono',Consolas,monospace;">+${t}</button>`).join('')}
+            </div>
             <input type="text" id="pmCustomInput" value="${esc(patPost)}" placeholder="/blog/{year}/{slug}">
           </div>
         </div>
         <div id="pmPanePage" style="display:${isPageTab ? 'block' : 'none'};">
+          <div style="background:#f8f9fa;border:1px solid var(--border-light);border-radius:8px;padding:9px 12px;margin-bottom:12px;font-size:12.5px;">
+            <span style="color:var(--muted);">Önizleme:</span> <code id="pgPmLivePreview" style="color:#d84315;font-weight:600;word-break:break-all;"></code>
+          </div>
           <div class="field">
             <label class="choice-row"><input type="radio" name="pgPmStruct" value="blogger" ${curPage === 'blogger' ? 'checked' : ''}><span><strong>Blogger Klasik</strong> <code>/p/hakkinda.html</code></span></label>
             <label class="choice-row"><input type="radio" name="pgPmStruct" value="p_clean" ${curPage === 'p_clean' ? 'checked' : ''}><span><strong>Uzantısız /p/</strong> <code>/p/hakkinda</code></span></label>
             <label class="choice-row"><input type="radio" name="pgPmStruct" value="sayfa_clean" ${curPage === 'sayfa_clean' ? 'checked' : ''}><span><strong>Türkçe /sayfa/</strong> <code>/sayfa/hakkinda</code></span></label>
-            <label class="choice-row"><input type="radio" name="pgPmStruct" value="root_html" ${curPage === 'root_html' ? 'checked' : ''}><span><strong>Kök HTML</strong> <code>/hakkinda.html</code></span></label>
-            <label class="choice-row"><input type="radio" name="pgPmStruct" value="root_clean" ${curPage === 'root_clean' ? 'checked' : ''}><span><strong>Sade Kök</strong> <code>/hakkinda</code></span></label>
+            <label class="choice-row"><input type="radio" name="pgPmStruct" value="root_html" ${curPage === 'root_html' ? 'checked' : ''}><span><strong>Kısa HTML</strong> <code>/hakkinda.html</code></span></label>
+            <label class="choice-row"><input type="radio" name="pgPmStruct" value="root_clean" ${curPage === 'root_clean' ? 'checked' : ''}><span><strong>Sade</strong> <code>/hakkinda</code></span></label>
             <label class="choice-row"><input type="radio" name="pgPmStruct" value="custom" ${curPage === 'custom' ? 'checked' : ''}><span><strong>Özel Şablon</strong></span></label>
           </div>
-          <div class="field" style="margin-bottom:0;">
-            <label>Özel Sayfa Şablonu — Etiketler: <code>{slug}</code> <code>{id}</code></label>
+          <div class="field" style="margin-bottom:8px;">
+            <label>Özel Sayfa Şablonu</label>
+            <div style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;">
+              ${['{slug}', '{id}'].map((t) => `<button type="button" class="btn-outline btn-sm" data-pg-tag="${t}" style="padding:2px 8px;font-size:11.5px;font-family:'Roboto Mono',Consolas,monospace;">+${t}</button>`).join('')}
+            </div>
             <input type="text" id="pgPmCustomInput" value="${esc(patPage)}" placeholder="/page/{slug}">
           </div>
         </div>
+        <p style="margin:6px 0 0;font-size:12px;color:var(--muted);">Tüm yayın ve sayfa bağlantıları doğrudan alan adınızın altında seçtiğiniz kalıcı bağlantı yapısına göre oluşturulur.</p>
       `,
       footerHtml: `<button class="btn-outline" id="pmCancel">İptal</button><button class="btn-orange" id="pmSave">Kaydet</button>`
     });
+
     const tPost = document.getElementById('pmTabPost');
     const tPage = document.getElementById('pmTabPage');
     const pPost = document.getElementById('pmPanePost');
     const pPage = document.getElementById('pmPanePage');
+    const pmCustomIn = document.getElementById('pmCustomInput');
+    const pgCustomIn = document.getElementById('pgPmCustomInput');
+    const pmPrevEl = document.getElementById('pmLivePreview');
+    const pgPrevEl = document.getElementById('pgPmLivePreview');
+
+    const postPatterns = {
+      blogger_clean: '/{year}/{month}/{slug}',
+      blogger: '/{year}/{month}/{slug}.html',
+      ymd_clean: '/{year}/{month}/{day}/{slug}',
+      ymd: '/{year}/{month}/{day}/{slug}.html',
+      slug: '/{slug}',
+      slug_html: '/{slug}.html',
+      post_id: '/post/{id}'
+    };
+    const pagePatterns = {
+      blogger: '/p/{slug}.html',
+      p_clean: '/p/{slug}',
+      sayfa_clean: '/sayfa/{slug}',
+      root_html: '/{slug}.html',
+      root_clean: '/{slug}'
+    };
+
+    const formatPreviewUrl = (samplePath) => {
+      const originRoot = (state.baseUrl || location.origin).replace(/\/$/, '');
+      const hasCustomDom = !!(s.canonical_domain && !/^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|192\.168\.|10\.)/i.test(location.hostname || ''));
+      const blogSub = (parseInt(b.is_primary, 10) || hasCustomDom) ? '' : '/' + (b.slug || '');
+      const cleanPath = samplePath.replace(/^\/+/, '');
+      return originRoot + blogSub + '/' + cleanPath;
+    };
+
+    const updatePmPreviews = () => {
+      const now = new Date();
+      const yyyy = String(now.getFullYear());
+      const mm = String(now.getMonth() + 1).padStart(2, '0');
+      const dd = String(now.getDate()).padStart(2, '0');
+      const postRad = modalBody.querySelector('input[name="pmStruct"]:checked');
+      const pMode = postRad ? postRad.value : 'blogger_clean';
+      let pPat = pMode === 'custom' ? (pmCustomIn.value.trim() || '/{year}/{month}/{slug}') : (postPatterns[pMode] || '/{year}/{month}/{slug}');
+      if (!pPat.startsWith('/')) pPat = '/' + pPat;
+      const pSample = pPat
+        .replace(/\{year\}/gi, yyyy)
+        .replace(/\{month\}/gi, mm)
+        .replace(/\{day\}/gi, dd)
+        .replace(/\{category\}/gi, 'teknoloji')
+        .replace(/\{slug\}/gi, 'ornek-yayin')
+        .replace(/\{id\}/gi, '123');
+      if (pmPrevEl) pmPrevEl.textContent = formatPreviewUrl(pSample);
+
+      const pageRad = modalBody.querySelector('input[name="pgPmStruct"]:checked');
+      const gMode = pageRad ? pageRad.value : 'p_clean';
+      let gPat = gMode === 'custom' ? (pgCustomIn.value.trim() || '/p/{slug}') : (pagePatterns[gMode] || '/p/{slug}');
+      if (!gPat.startsWith('/')) gPat = '/' + gPat;
+      const gSample = gPat
+        .replace(/\{slug\}/gi, 'hakkinda')
+        .replace(/\{id\}/gi, '5');
+      if (pgPrevEl) pgPrevEl.textContent = formatPreviewUrl(gSample);
+    };
+
     tPost.onclick = () => { tPost.classList.add('active'); tPage.classList.remove('active'); pPost.style.display = 'block'; pPage.style.display = 'none'; };
     tPage.onclick = () => { tPage.classList.add('active'); tPost.classList.remove('active'); pPage.style.display = 'block'; pPost.style.display = 'none'; };
+    modalBody.querySelectorAll('input[name="pmStruct"], input[name="pgPmStruct"]').forEach((r) => { r.onchange = updatePmPreviews; });
+    pmCustomIn.onfocus = pmCustomIn.oninput = () => {
+      const cr = modalBody.querySelector('input[name="pmStruct"][value="custom"]');
+      if (cr) cr.checked = true;
+      updatePmPreviews();
+    };
+    pgCustomIn.onfocus = pgCustomIn.oninput = () => {
+      const cr = modalBody.querySelector('input[name="pgPmStruct"][value="custom"]');
+      if (cr) cr.checked = true;
+      updatePmPreviews();
+    };
+    modalBody.querySelectorAll('[data-pm-tag]').forEach((btn) => {
+      btn.onclick = () => {
+        const tag = btn.dataset.pmTag;
+        const cur = pmCustomIn.value.trim();
+        pmCustomIn.value = (cur ? cur.replace(/\/+$/, '') : '') + '/' + tag;
+        const cr = modalBody.querySelector('input[name="pmStruct"][value="custom"]');
+        if (cr) cr.checked = true;
+        pmCustomIn.focus();
+        updatePmPreviews();
+      };
+    });
+    modalBody.querySelectorAll('[data-pg-tag]').forEach((btn) => {
+      btn.onclick = () => {
+        const tag = btn.dataset.pgTag;
+        const cur = pgCustomIn.value.trim();
+        pgCustomIn.value = (cur ? cur.replace(/\/+$/, '') : '') + '/' + tag;
+        const cr = modalBody.querySelector('input[name="pgPmStruct"][value="custom"]');
+        if (cr) cr.checked = true;
+        pgCustomIn.focus();
+        updatePmPreviews();
+      };
+    });
+    updatePmPreviews();
+
     document.getElementById('pmCancel').onclick = closeModal;
     document.getElementById('pmSave').onclick = async () => {
       try {
@@ -6207,15 +6495,17 @@
         const res = await apiPost('save_settings', {
           settings: {
             permalink_structure: postRad ? postRad.value : 'blogger_clean',
-            permalink_custom_pattern: document.getElementById('pmCustomInput').value.trim() || '/{year}/{month}/{slug}',
+            permalink_custom_pattern: pmCustomIn.value.trim() || '/{year}/{month}/{slug}',
             page_permalink_structure: pageRad ? pageRad.value : 'p_clean',
-            page_permalink_custom_pattern: document.getElementById('pgPmCustomInput').value.trim() || '/p/{slug}',
+            page_permalink_custom_pattern: pgCustomIn.value.trim() || '/p/{slug}',
             pretty_urls: 'on'
           }
         });
         state.blog = res.blog;
+        if (res.base_url) state.baseUrl = res.base_url;
         closeModal();
-        toast('Kalıcı bağlantı ayarları güncellendi ve URL köprüleri senkronize edildi!');
+        const cleanedTxt = res.cleaned_bridges > 0 ? ` (${res.cleaned_bridges} eski bağlantı temizlendi)` : '';
+        toast('Kalıcı bağlantı ayarları kaydedildi ve URL köprüleri güncellendi!' + cleanedTxt);
         renderSettingsSection();
       } catch (err) { toast('Kaydetme hatası: ' + err.message); }
     };
@@ -6424,15 +6714,16 @@
 
   function getPermalinkPreviewLabel(s) {
     const mode = s.permalink_structure || 'blogger_clean';
+    const customPat = (s.permalink_custom_pattern || '/{year}/{month}/{slug}').replace(/^\/+/, '');
     const map = {
-      blogger_clean: 'Blogger Uzantısız — /2026/11/yayin-basligi',
-      blogger: 'Blogger Klasik HTML — /2026/11/yayin-basligi.html',
-      ymd_clean: 'Yıl / Ay / Gün Uzantısız — /2026/11/26/yayin-basligi',
-      ymd: 'Yıl / Ay / Gün HTML — /2026/11/26/yayin-basligi.html',
+      blogger_clean: 'Blogger Uzantısız — /2026/12/yayin-basligi',
+      blogger: 'Blogger Klasik HTML — /2026/12/yayin-basligi.html',
+      ymd_clean: 'Yıl / Ay / Gün Uzantısız — /2026/12/01/yayin-basligi',
+      ymd: 'Yıl / Ay / Gün HTML — /2026/12/01/yayin-basligi.html',
       slug: 'Sade Yazı Adı — /yayin-basligi',
       slug_html: 'Kısa HTML — /yayin-basligi.html',
       post_id: 'Sayısal Kimlik — /post/123',
-      custom: 'Özel Şablon — ' + (s.permalink_custom_pattern || '/{year}/{month}/{slug}')
+      custom: 'Özel Şablon — /' + customPat
     };
     return map[mode] || map.blogger_clean;
   }
@@ -6587,6 +6878,15 @@
               <input type="file" id="spAdmFile" accept="image/*" style="display:none;">
               <button type="button" class="btn-outline btn-sm" id="spAdmClear">${msIcon('delete', 15)} Kaldır</button>
             </div>
+            <div class="file-rename-box" id="spAdmRenameBox" style="display:none;">
+              <div class="file-rename-col">
+                <label for="spAdmCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
+                <div class="file-rename-input-row">
+                  <input type="text" id="spAdmCustomName" placeholder="avatar">
+                  <span class="file-ext-pill" id="spAdmExtPill">.png</span>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
         <div class="profile-section-box">
@@ -6607,33 +6907,62 @@
     const nmIn = document.getElementById('spAdmName');
     const prev = document.getElementById('spAdmPrev');
     const liveNm = document.getElementById('spAdmLiveName');
+    let pendingSpFile = null;
+    let pendingSpPrevUrl = '';
     const refresh = () => {
-      prev.innerHTML = renderAvatarCircleHtml(nmIn.value || sub.email, avIn.value.trim(), 76);
+      prev.innerHTML = renderAvatarCircleHtml(nmIn.value || sub.email, pendingSpPrevUrl || avIn.value.trim(), 76);
       liveNm.innerHTML = `${esc(nmIn.value.trim() || 'İsimsiz Abone')} <span class="chip-label" style="background:#e6f4ea;color:#137333;">Abone</span>`;
     };
-    avIn.oninput = refresh;
+    avIn.oninput = () => {
+      pendingSpFile = null;
+      pendingSpPrevUrl = '';
+      const box = document.getElementById('spAdmRenameBox');
+      if (box) box.style.display = 'none';
+      const fIn = document.getElementById('spAdmFile');
+      if (fIn) fIn.value = '';
+      refresh();
+    };
     nmIn.oninput = refresh;
-    document.getElementById('spAdmClear').onclick = () => { avIn.value = ''; refresh(); };
-    document.getElementById('spAdmFile').onchange = async (e) => {
+    document.getElementById('spAdmClear').onclick = () => {
+      pendingSpFile = null;
+      pendingSpPrevUrl = '';
+      const box = document.getElementById('spAdmRenameBox');
+      if (box) box.style.display = 'none';
+      const fIn = document.getElementById('spAdmFile');
+      if (fIn) fIn.value = '';
+      avIn.value = '';
+      refresh();
+    };
+    document.getElementById('spAdmFile').onchange = (e) => {
       const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      try {
-        toast('Fotoğraf yükleniyor...');
-        const fd = new FormData();
-        fd.append('file', f);
-        const up = await apiPost('upload_media', fd, true);
-        avIn.value = up.url;
-        refresh();
-        toast('Fotoğraf yüklendi! Kaydet düğmesine basın.');
-      } catch (err) { toast('Yükleme hatası: ' + err.message); }
+      const box = document.getElementById('spAdmRenameBox');
+      if (!f) { pendingSpFile = null; pendingSpPrevUrl = ''; if (box) box.style.display = 'none'; refresh(); return; }
+      pendingSpFile = f;
+      pendingSpPrevUrl = URL.createObjectURL(f);
+      const parts = splitFileName(f.name);
+      const customIn = document.getElementById('spAdmCustomName');
+      const extEl = document.getElementById('spAdmExtPill');
+      if (customIn) customIn.value = parts.base;
+      if (extEl) extEl.textContent = parts.ext || '';
+      if (box) box.style.display = 'flex';
+      refresh();
+      if (customIn) { customIn.focus(); customIn.select(); }
     };
     document.getElementById('spAdmBack').onclick = openSubscribersModal;
     document.getElementById('spAdmSave').onclick = async () => {
       try {
+        let avatarUrl = avIn.value.trim();
+        if (pendingSpFile) {
+          toast('Fotoğraf yükleniyor...');
+          const customName = (document.getElementById('spAdmCustomName') || {}).value || '';
+          const up = await uploadMediaWithName(pendingSpFile, customName);
+          avatarUrl = up.url;
+          pendingSpFile = null;
+        }
         await apiPost('save_subscriber_profile', {
           id: sub.id,
           display_name: nmIn.value.trim(),
-          avatar: avIn.value.trim(),
+          avatar: avatarUrl,
           bio: document.getElementById('spAdmBio').value.trim(),
           website: document.getElementById('spAdmWeb').value.trim()
         });
@@ -6819,6 +7148,15 @@
             </div>
           </div>
         </div>
+        <div class="file-rename-box" id="mpAvatarRenameBox" style="display:none;margin-top:0;margin-bottom:14px;">
+          <div class="file-rename-col">
+            <label for="mpAvatarCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
+            <div class="file-rename-input-row">
+              <input type="text" id="mpAvatarCustomName" placeholder="avatar">
+              <span class="file-ext-pill" id="mpAvatarExtPill">.png</span>
+            </div>
+          </div>
+        </div>
         <input type="hidden" id="mpAvatarUrl" value="${esc(u.avatar || '')}">
         <div class="field"><label class="field-ico-label" for="mpName">${msIcon('person', 16)} <span>Ad Soyad</span></label><input type="text" id="mpName" value="${esc(u.name || '')}" placeholder="Adınız Soyadınız"></div>
         <div class="field" style="margin-bottom:0;"><label class="field-ico-label" for="mpBio">${msIcon('badge', 16)} <span>Biyografi</span></label><textarea id="mpBio" rows="2" placeholder="Kısa biyografi...">${esc(u.bio || '')}</textarea></div>
@@ -6829,32 +7167,53 @@
     const avPrev = document.getElementById('mpAvatarPreview');
     const nameIn = document.getElementById('mpName');
     const liveNm = document.getElementById('mpLiveName');
+    let pendingMpFile = null;
+    let pendingMpPrevUrl = '';
     const refreshPrev = () => {
-      avPrev.innerHTML = renderAvatarCircleHtml(nameIn.value || u.name, avUrlIn.value.trim(), 64);
+      avPrev.innerHTML = renderAvatarCircleHtml(nameIn.value || u.name, pendingMpPrevUrl || avUrlIn.value.trim(), 64);
       const liveSpan = liveNm ? liveNm.querySelector('span:last-child') : null;
       if (liveSpan) liveSpan.textContent = nameIn.value.trim() || u.name || 'Kullanıcı';
     };
     nameIn.oninput = refreshPrev;
-    document.getElementById('mpAvatarClear').onclick = () => { avUrlIn.value = ''; refreshPrev(); };
-    document.getElementById('mpAvatarFile').onchange = async (e) => {
+    document.getElementById('mpAvatarClear').onclick = () => {
+      pendingMpFile = null;
+      pendingMpPrevUrl = '';
+      const box = document.getElementById('mpAvatarRenameBox');
+      if (box) box.style.display = 'none';
+      const fIn = document.getElementById('mpAvatarFile');
+      if (fIn) fIn.value = '';
+      avUrlIn.value = '';
+      refreshPrev();
+    };
+    document.getElementById('mpAvatarFile').onchange = (e) => {
       const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      try {
-        toast('Avatar yükleniyor...');
-        const fd = new FormData();
-        fd.append('file', f);
-        const up = await apiPost('upload_media', fd, true);
-        avUrlIn.value = up.url;
-        refreshPrev();
-        toast('Avatar yüklendi! Kaydet düğmesine basın.');
-      } catch (err) { toast('Yükleme hatası: ' + err.message); }
+      const box = document.getElementById('mpAvatarRenameBox');
+      if (!f) { pendingMpFile = null; pendingMpPrevUrl = ''; if (box) box.style.display = 'none'; refreshPrev(); return; }
+      pendingMpFile = f;
+      pendingMpPrevUrl = URL.createObjectURL(f);
+      const parts = splitFileName(f.name);
+      const customNameIn = document.getElementById('mpAvatarCustomName');
+      const extEl = document.getElementById('mpAvatarExtPill');
+      if (customNameIn) customNameIn.value = parts.base;
+      if (extEl) extEl.textContent = parts.ext || '';
+      if (box) box.style.display = 'flex';
+      refreshPrev();
+      if (customNameIn) { customNameIn.focus(); customNameIn.select(); }
     };
     document.getElementById('mpCancel').onclick = closeModal;
     document.getElementById('mpSave').onclick = async () => {
       try {
+        let finalAvatar = avUrlIn.value.trim();
+        if (pendingMpFile) {
+          toast('Avatar yükleniyor...');
+          const customName = (document.getElementById('mpAvatarCustomName') || {}).value || '';
+          const up = await uploadMediaWithName(pendingMpFile, customName);
+          finalAvatar = up.url;
+          pendingMpFile = null;
+        }
         const res = await apiPost('save_my_profile', {
           name: nameIn.value.trim(),
-          avatar: avUrlIn.value.trim(),
+          avatar: finalAvatar,
           bio: document.getElementById('mpBio').value.trim()
         });
         if (res.user) syncTopbarUserUi(res.user);
@@ -6927,6 +7286,15 @@
                   <input type="file" id="uAvatarFile" accept="image/*" style="display:none;">
                   <button type="button" class="btn-outline btn-sm" id="uAvatarClear">${msIcon('delete', 15)} Temizle</button>
                 </div>
+                <div class="file-rename-box" id="uAvatarRenameBox" style="display:none;">
+                  <div class="file-rename-col">
+                    <label for="uAvatarCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
+                    <div class="file-rename-input-row">
+                      <input type="text" id="uAvatarCustomName" placeholder="avatar">
+                      <span class="file-ext-pill" id="uAvatarExtPill">.png</span>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
             <div class="field"><label class="field-ico-label">${msIcon('link', 15)} Avatar URL</label><input type="text" id="uAvatar" placeholder="https://... veya yukarıdan yükleyin"></div>
@@ -6945,22 +7313,43 @@
     const uAvIn = document.getElementById('uAvatar');
     const uAvPrev = document.getElementById('uAvatarPreview');
     const uNameIn = document.getElementById('uName');
-    const refreshUAv = () => { uAvPrev.innerHTML = renderAvatarCircleHtml(uNameIn.value || 'Y', uAvIn.value.trim(), 76); };
-    uAvIn.oninput = refreshUAv;
+    let pendingUFile = null;
+    let pendingUPrevUrl = '';
+    const refreshUAv = () => { uAvPrev.innerHTML = renderAvatarCircleHtml(uNameIn.value || 'Y', pendingUPrevUrl || uAvIn.value.trim(), 76); };
+    uAvIn.oninput = () => {
+      pendingUFile = null;
+      pendingUPrevUrl = '';
+      const box = document.getElementById('uAvatarRenameBox');
+      if (box) box.style.display = 'none';
+      const fIn = document.getElementById('uAvatarFile');
+      if (fIn) fIn.value = '';
+      refreshUAv();
+    };
     uNameIn.oninput = refreshUAv;
-    document.getElementById('uAvatarClear').onclick = () => { uAvIn.value = ''; refreshUAv(); };
-    document.getElementById('uAvatarFile').onchange = async (e) => {
+    document.getElementById('uAvatarClear').onclick = () => {
+      pendingUFile = null;
+      pendingUPrevUrl = '';
+      const box = document.getElementById('uAvatarRenameBox');
+      if (box) box.style.display = 'none';
+      const fIn = document.getElementById('uAvatarFile');
+      if (fIn) fIn.value = '';
+      uAvIn.value = '';
+      refreshUAv();
+    };
+    document.getElementById('uAvatarFile').onchange = (e) => {
       const f = e.target.files && e.target.files[0];
-      if (!f) return;
-      try {
-        toast('Avatar yükleniyor...');
-        const fd = new FormData();
-        fd.append('file', f);
-        const up = await apiPost('upload_media', fd, true);
-        uAvIn.value = up.url;
-        refreshUAv();
-        toast('Avatar yüklendi! Kullanıcıyı Kaydet düğmesine basın.');
-      } catch (err) { toast('Yükleme hatası: ' + err.message); }
+      const box = document.getElementById('uAvatarRenameBox');
+      if (!f) { pendingUFile = null; pendingUPrevUrl = ''; if (box) box.style.display = 'none'; refreshUAv(); return; }
+      pendingUFile = f;
+      pendingUPrevUrl = URL.createObjectURL(f);
+      const parts = splitFileName(f.name);
+      const customIn = document.getElementById('uAvatarCustomName');
+      const extEl = document.getElementById('uAvatarExtPill');
+      if (customIn) customIn.value = parts.base;
+      if (extEl) extEl.textContent = parts.ext || '';
+      if (box) box.style.display = 'flex';
+      refreshUAv();
+      if (customIn) { customIn.focus(); customIn.select(); }
     };
 
     document.getElementById('uClose').onclick = closeModal;
@@ -6975,6 +7364,12 @@
         document.getElementById('uBio').value = u.bio || '';
         uAvIn.value = u.avatar || '';
         document.getElementById('uPass').value = '';
+        pendingUFile = null;
+        pendingUPrevUrl = '';
+        const rBox = document.getElementById('uAvatarRenameBox');
+        if (rBox) rBox.style.display = 'none';
+        const fIn = document.getElementById('uAvatarFile');
+        if (fIn) fIn.value = '';
         refreshUAv();
       };
     });
@@ -6996,12 +7391,20 @@
     });
     document.getElementById('uSave').onclick = async () => {
       try {
+        let finalUAvatar = uAvIn.value.trim();
+        if (pendingUFile) {
+          toast('Avatar yükleniyor...');
+          const customName = (document.getElementById('uAvatarCustomName') || {}).value || '';
+          const up = await uploadMediaWithName(pendingUFile, customName);
+          finalUAvatar = up.url;
+          pendingUFile = null;
+        }
         const res = await apiPost('save_user', {
           id: parseInt(document.getElementById('uId').value, 10),
           name: uNameIn.value,
           email: document.getElementById('uEmail').value,
           role: document.getElementById('uRole').value,
-          avatar: uAvIn.value.trim(),
+          avatar: finalUAvatar,
           bio: document.getElementById('uBio').value,
           password: document.getElementById('uPass').value
         });
