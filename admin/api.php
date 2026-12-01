@@ -386,11 +386,14 @@ switch ($action) {
             'status' => $status,
             'label' => $label,
             'search' => $search,
+            'order_by' => ($status === 'trash') ? 'p.deleted_at DESC, p.id DESC' : 'p.published_at DESC, p.id DESC',
             'limit' => 200
         ]);
         foreach ($posts as &$p) {
             $p['url'] = Helpers::postUrl($blog, $p);
-            $p['date_formatted'] = Helpers::formatDateTr($p['published_at'], true);
+            $p['date_formatted'] = ($p['status'] === 'trash' && !empty($p['deleted_at']))
+                ? Helpers::formatDateTr((string)$p['deleted_at'], true)
+                : Helpers::formatDateTr($p['published_at'], true);
             $p['thumb'] = $p['featured_image'] ?: Helpers::extractFirstImage($p['content']);
             $p['is_yt_thumb'] = Helpers::isYouTubeThumbnail((string)$p['thumb']);
             $p['labels_arr'] = Helpers::parseLabels((string)($p['labels'] ?? ''));
@@ -400,7 +403,8 @@ switch ($action) {
             'published' => Blog::countPosts($blogId, ['type' => $type, 'status' => 'published']),
             'unlisted' => Blog::countPosts($blogId, ['type' => $type, 'status' => 'unlisted']),
             'draft' => Blog::countPosts($blogId, ['type' => $type, 'status' => 'draft']),
-            'scheduled' => Blog::countPosts($blogId, ['type' => $type, 'status' => 'scheduled'])
+            'scheduled' => Blog::countPosts($blogId, ['type' => $type, 'status' => 'scheduled']),
+            'trash' => Blog::countPosts($blogId, ['type' => $type, 'status' => 'trash'])
         ];
         jsonOut([
             'ok' => true,

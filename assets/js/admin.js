@@ -679,26 +679,28 @@
       const counts = data.counts;
       const labelsMap = (!isPage && data.labels && typeof data.labels === 'object') ? data.labels : {};
       const labelEntries = Object.entries(labelsMap);
+      const isTrashView = state.postStatusFilter === 'trash';
       const statusNames = {
         all: `Tümü · ${counts.all}`,
         published: `Yayınlananlar · ${counts.published}`,
         unlisted: `Liste Dışı · ${counts.unlisted || 0}`,
         draft: `Taslaklar · ${counts.draft}`,
-        scheduled: `Planlananlar · ${counts.scheduled}`
+        scheduled: `Planlananlar · ${counts.scheduled}`,
+        trash: `Çöp Kutusu · ${counts.trash || 0}`
       };
       const activeFilterText = statusNames[state.postStatusFilter] || statusNames.all;
 
       ws.innerHTML = `
         <div class="section-toolbar posts-toolbar">
-          <div class="toolbar-left" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <div class="toolbar-left" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">
             <button type="button" class="btn-outline" id="postFilterBtn" title="Durum ve kategori filtresi">
               ${msIcon('filter_list', 16)}
               <span>${esc(activeFilterText)}</span>
               ${msIcon('arrow_drop_down', 18)}
             </button>
             ${(!isPage && state.postCategoryFilter) ? `
-              <span class="chip-label" style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;background:#fef0e6;color:#d84315;font-size:12.5px;">
-                ${msIcon('label', 14)} ${esc(state.postCategoryFilter)}
+              <span class="chip-label" style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;background:#fef0e6;color:#d84315;font-size:12.5px;max-width:100%;">
+                ${msIcon('label', 14)} <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(state.postCategoryFilter)}</span>
                 <button type="button" id="clearCatFilterBtn" title="Kategori filtresini temizle" style="border:0;background:none;cursor:pointer;color:inherit;font-weight:700;padding:0 2px;font-size:14px;line-height:1;">×</button>
               </span>` : ''}
           </div>
@@ -726,6 +728,9 @@
             <span class="filter-menu-item-l">${msIcon('schedule', 16)} Planlananlar</span><small>${counts.scheduled}</small>
           </button>
           ` : ''}
+          <button type="button" class="filter-menu-item ${state.postStatusFilter === 'trash' ? 'active' : ''}" data-fstatus="trash">
+            <span class="filter-menu-item-l">${msIcon('delete', 16)} Çöp Kutusu</span><small>${counts.trash || 0}</small>
+          </button>
           ${(!isPage && labelEntries.length > 0) ? `
             <div class="filter-menu-head" style="margin-top:6px;border-top:1px solid var(--border-light);padding-top:8px;">Kategoriler</div>
             <button type="button" class="filter-menu-item ${!state.postCategoryFilter ? 'active' : ''}" data-fcat="">
@@ -745,11 +750,16 @@
             <span id="bulkCount">0 seçili</span>
           </div>
           <div class="bulk-bar-actions">
-            <button type="button" class="icon-btn sm" id="bulkPubBtn" title="Yayınla" disabled>${msIcon('publish', 18)}</button>
-            <button type="button" class="icon-btn sm" id="bulkUnlistBtn" title="Liste dışı yap" disabled>${msIcon('link_off', 18)}</button>
-            <button type="button" class="icon-btn sm" id="bulkDraftBtn" title="Taslağa döndür" disabled>${msIcon('draft', 18)}</button>
-            ${!isPage ? `<button type="button" class="icon-btn sm" id="bulkLabelBtn" title="Kategori uygula" disabled>${msIcon('label', 18)}</button>` : ''}
-            <button type="button" class="icon-btn sm danger" id="bulkDelBtn" title="Sil" disabled>${msIcon('delete', 18)}</button>
+            ${isTrashView ? `
+              <button type="button" class="icon-btn sm" id="bulkRestoreBtn" title="Geri yükle" disabled>${msIcon('restore_from_trash', 18)}</button>
+              <button type="button" class="icon-btn sm danger" id="bulkPurgeBtn" title="Kalıcı olarak sil" disabled>${msIcon('delete', 18)}</button>
+            ` : `
+              <button type="button" class="icon-btn sm" id="bulkPubBtn" title="Yayınla" disabled>${msIcon('publish', 18)}</button>
+              <button type="button" class="icon-btn sm" id="bulkUnlistBtn" title="Liste dışı yap" disabled>${msIcon('link_off', 18)}</button>
+              <button type="button" class="icon-btn sm" id="bulkDraftBtn" title="Taslağa döndür" disabled>${msIcon('draft', 18)}</button>
+              ${!isPage ? `<button type="button" class="icon-btn sm" id="bulkLabelBtn" title="Kategori uygula" disabled>${msIcon('label', 18)}</button>` : ''}
+              <button type="button" class="icon-btn sm danger" id="bulkDelBtn" title="Çöp kutusuna taşı" disabled>${msIcon('delete', 18)}</button>
+            `}
             <button type="button" class="icon-btn sm" id="bulkClearBtn" title="Yönetimi kapat">${msIcon('close', 18)}</button>
           </div>
         </div>
@@ -757,11 +767,11 @@
         <div class="post-list" id="postList">
           ${data.posts.length === 0 ? `
             <div class="card card-pad" style="text-align:center;color:var(--muted);padding:40px 20px;">
-              <p style="font-size:14px;margin:0 0 12px;">${state.postCategoryFilter ? `"${esc(state.postCategoryFilter)}" kategorisinde yayın bulunamadı.` : `Henüz ${isPage ? 'sayfa' : 'yayın'} yok.`}</p>
-              <a class="btn-orange" href="${adminBase()}/editor/${isPage ? 'yeni-sayfa' : 'yeni'}">${msIcon('add', 17)} ${isPage ? 'Yeni Sayfa' : 'Yeni Yayın'}</a>
+              <p style="font-size:14px;margin:0 0 12px;">${isTrashView ? `Çöp kutusunda ${isPage ? 'sayfa' : 'yayın'} bulunmuyor.` : (state.postCategoryFilter ? `"${esc(state.postCategoryFilter)}" kategorisinde yayın bulunamadı.` : `Henüz ${isPage ? 'sayfa' : 'yayın'} yok.`)}</p>
+              ${!isTrashView ? `<a class="btn-orange" href="${adminBase()}/editor/${isPage ? 'yeni-sayfa' : 'yeni'}">${msIcon('add', 17)} ${isPage ? 'Yeni Sayfa' : 'Yeni Yayın'}</a>` : ''}
             </div>
           ` : data.posts.map((p) => {
-            const stText = p.status === 'published' ? 'Yayınlandı' : (p.status === 'unlisted' ? 'Liste Dışı' : (p.status === 'scheduled' ? 'Planlandı' : 'Taslak'));
+            const stText = p.status === 'trash' ? 'Çöp Kutusu' : (p.status === 'published' ? 'Yayınlandı' : (p.status === 'unlisted' ? 'Liste Dışı' : (p.status === 'scheduled' ? 'Planlandı' : 'Taslak')));
             const stClass = 'status-' + p.status;
             const thumbHtml = p.thumb
               ? `<img src="${esc(p.thumb)}" alt="">${p.is_yt_thumb ? '<span class="yt-thumb-dot" aria-hidden="true"><svg viewBox="0 0 24 24" width="11" height="11"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>' : ''}`
@@ -771,12 +781,17 @@
               ? p.labels_arr.map((cat) => `<button type="button" class="chip-label clickable" data-filter-cat="${esc(cat)}">${esc(cat)}</button>`).join('')
               : '';
             const isDirectView = p.status === 'published' || p.status === 'unlisted';
+            const rowIsTrash = p.status === 'trash';
             return `
               <div class="post-row" data-id="${p.id}">
                 <input type="checkbox" class="post-chk" value="${p.id}">
-                <a class="post-thumb" href="${editorUrl}">${thumbHtml}</a>
+                ${rowIsTrash
+                  ? `<div class="post-thumb">${thumbHtml}</div>`
+                  : `<a class="post-thumb" href="${editorUrl}">${thumbHtml}</a>`}
                 <div class="post-main">
-                  <a class="post-row-title" href="${editorUrl}">${esc(p.title || 'Başlıksız')}</a>
+                  ${rowIsTrash
+                    ? `<span class="post-row-title" style="cursor:default;">${esc(p.title || 'Başlıksız')}</span>`
+                    : `<a class="post-row-title" href="${editorUrl}">${esc(p.title || 'Başlıksız')}</a>`}
                   <div class="post-row-sub">
                     ${p.status === 'unlisted'
                       ? `<span class="post-vis-ico unlisted" title="Liste Dışı" aria-label="Liste Dışı">${msIcon('link_off', 14)}</span>`
@@ -784,25 +799,31 @@
                     ${parseInt(p.subscribers_only || 0, 10)
                       ? `<span class="post-vis-ico sub-only" title="Abonelere Özel" aria-label="Abonelere Özel">${msIcon('lock', 14)}</span>` : ''}
                     <span>•</span>
-                    <span>${esc(p.date_formatted)}</span>
+                    <span>${rowIsTrash ? 'Silinme: ' : ''}${esc(p.date_formatted)}</span>
                     ${catsHtml}
                   </div>
                 </div>
                 <div class="post-row-right">
+                  ${!rowIsTrash ? `
                   <div class="post-metrics">
                     <span title="Yorumlar">${msIcon('comment', 16)} ${p.comment_count}</span>
                     <span title="Görüntüleme">${msIcon('bar_chart', 16)} ${p.views}</span>
-                  </div>
+                  </div>` : ''}
                   <div class="post-actions">
-                    ${p.status === 'published' && !isPage
-                      ? `<button class="icon-btn sm" data-send-mail="${p.id}" title="Abonelere gönder">${msIcon('send', 18)}</button>` : ''}
-                    ${p.status === 'unlisted'
-                      ? `<button class="icon-btn sm" data-copy-link="${esc(p.url)}" title="Doğrudan bağlantıyı kopyala">${msIcon('content_copy', 17)}</button>` : ''}
-                    ${p.status === 'published'
-                      ? `<button class="icon-btn sm" data-op="draft" data-id="${p.id}" title="Taslağa döndür">${msIcon('draft', 18)}</button>`
-                      : `<button class="icon-btn sm" data-op="publish" data-id="${p.id}" title="Herkese açık yayınla">${msIcon('publish', 18)}</button>`}
-                    <a class="icon-btn sm" href="${isDirectView ? esc(p.url) : adminBase() + '/preview/?post_id=' + p.id}" target="_blank" title="Görüntüle">${msIcon('visibility', 18)}</a>
-                    <button class="icon-btn sm danger" data-op="delete" data-id="${p.id}" title="Sil">${msIcon('delete', 18)}</button>
+                    ${rowIsTrash ? `
+                      <button class="icon-btn sm" data-restore-post="${p.id}" title="Geri yükle">${msIcon('restore_from_trash', 18)}</button>
+                      <button class="icon-btn sm danger" data-purge-post="${p.id}" title="Kalıcı olarak sil">${msIcon('delete', 18)}</button>
+                    ` : `
+                      ${p.status === 'published' && !isPage
+                        ? `<button class="icon-btn sm" data-send-mail="${p.id}" title="Abonelere gönder">${msIcon('send', 18)}</button>` : ''}
+                      ${p.status === 'unlisted'
+                        ? `<button class="icon-btn sm" data-copy-link="${esc(p.url)}" title="Doğrudan bağlantıyı kopyala">${msIcon('content_copy', 17)}</button>` : ''}
+                      ${p.status === 'published'
+                        ? `<button class="icon-btn sm" data-op="draft" data-id="${p.id}" title="Taslağa döndür">${msIcon('draft', 18)}</button>`
+                        : `<button class="icon-btn sm" data-op="publish" data-id="${p.id}" title="Herkese açık yayınla">${msIcon('publish', 18)}</button>`}
+                      <a class="icon-btn sm" href="${isDirectView ? esc(p.url) : adminBase() + '/preview/?post_id=' + p.id}" target="_blank" title="Görüntüle">${msIcon('visibility', 18)}</a>
+                      <button class="icon-btn sm danger" data-op="delete" data-id="${p.id}" title="Çöp kutusuna taşı">${msIcon('delete', 18)}</button>
+                    `}
                   </div>
                 </div>
               </div>
@@ -874,7 +895,7 @@
       const manageBtn = document.getElementById('toggleManageBtn');
       const allChks = Array.from(ws.querySelectorAll('.post-chk'));
       const selAllChk = document.getElementById('bulkSelectAll');
-      const bulkActionBtns = ['bulkPubBtn', 'bulkUnlistBtn', 'bulkDraftBtn', 'bulkLabelBtn', 'bulkDelBtn']
+      const bulkActionBtns = ['bulkPubBtn', 'bulkUnlistBtn', 'bulkDraftBtn', 'bulkLabelBtn', 'bulkDelBtn', 'bulkRestoreBtn', 'bulkPurgeBtn']
         .map((id) => document.getElementById(id))
         .filter(Boolean);
       let manageMode = false;
@@ -946,10 +967,41 @@
           renderPostsSection(type);
         } catch (err) { toast(err.message); }
       };
-      document.getElementById('bulkPubBtn').onclick = () => runBulk('publish');
-      document.getElementById('bulkUnlistBtn').onclick = () => runBulk('unlisted');
-      document.getElementById('bulkDraftBtn').onclick = () => runBulk('draft');
-      document.getElementById('bulkDelBtn').onclick = () => runBulk('delete');
+      const bPub = document.getElementById('bulkPubBtn');
+      const bUnl = document.getElementById('bulkUnlistBtn');
+      const bDrf = document.getElementById('bulkDraftBtn');
+      const bDel = document.getElementById('bulkDelBtn');
+      const bRes = document.getElementById('bulkRestoreBtn');
+      const bPrg = document.getElementById('bulkPurgeBtn');
+      if (bPub) bPub.onclick = () => runBulk('publish');
+      if (bUnl) bUnl.onclick = () => runBulk('unlisted');
+      if (bDrf) bDrf.onclick = () => runBulk('draft');
+      if (bDel) bDel.onclick = () => runBulk('delete');
+      if (bRes) {
+        bRes.onclick = async () => {
+          const ids = Array.from(state.selectedPosts);
+          if (!ids.length) return;
+          try {
+            const res = await apiPost('trash_restore', { items: ids.map((id) => ({ kind: type, id })) });
+            updateTrashBadge(Math.max(0, (state.trashCount || 0) - (res.restored || ids.length)));
+            toast(`${res.restored || ids.length} öğe geri yüklendi.`);
+            renderPostsSection(type);
+          } catch (err) { toast(err.message); }
+        };
+      }
+      if (bPrg) {
+        bPrg.onclick = async () => {
+          const ids = Array.from(state.selectedPosts);
+          if (!ids.length) return;
+          if (!confirm(`${ids.length} öğeyi kalıcı olarak silmek istiyor musunuz? Bu işlem geri alınamaz.`)) return;
+          try {
+            const res = await apiPost('trash_delete_permanent', { items: ids.map((id) => ({ kind: type, id })) });
+            updateTrashBadge(Math.max(0, (state.trashCount || 0) - (res.deleted || ids.length)));
+            toast(`${res.deleted || ids.length} öğe kalıcı olarak silindi.`);
+            renderPostsSection(type);
+          } catch (err) { toast(err.message); }
+        };
+      }
       const bulkLblBtn = document.getElementById('bulkLabelBtn');
       if (bulkLblBtn) {
         bulkLblBtn.onclick = () => {
@@ -1001,6 +1053,29 @@
             const r = await apiPost('send_newsletter_post', { post_id: pid });
             toast(`E-posta gönderildi: ${r.sent}/${r.total} başarılı${r.failed ? `, ${r.failed} hatalı` : ''}`);
           } catch (err) { toast('E-posta hatası: ' + err.message); }
+        };
+      });
+      ws.querySelectorAll('.post-actions button[data-restore-post]').forEach((btn) => {
+        btn.onclick = async () => {
+          const id = parseInt(btn.dataset.restorePost, 10);
+          try {
+            await apiPost('trash_restore', { kind: type, id });
+            updateTrashBadge(Math.max(0, (state.trashCount || 0) - 1));
+            toast('Öğe geri yüklendi.');
+            renderPostsSection(type);
+          } catch (err) { toast(err.message); }
+        };
+      });
+      ws.querySelectorAll('.post-actions button[data-purge-post]').forEach((btn) => {
+        btn.onclick = async () => {
+          const id = parseInt(btn.dataset.purgePost, 10);
+          if (!confirm('Bu öğe kalıcı olarak silinsin mi? Bu işlem geri alınamaz.')) return;
+          try {
+            await apiPost('trash_delete_permanent', { kind: type, id });
+            updateTrashBadge(Math.max(0, (state.trashCount || 0) - 1));
+            toast('Öğe kalıcı olarak silindi.');
+            renderPostsSection(type);
+          } catch (err) { toast(err.message); }
         };
       });
       ws.querySelectorAll('.post-actions button[data-op]').forEach((btn) => {
@@ -4083,7 +4158,7 @@
     }
   }
 
-  // ---- Upgraded Full-Screen Blogger HTML Editor (Jump to Widget, Find & Replace, XML Validate, History) ----
+  // ---- Fast Windowed Blogger HTML Editor (Zero-Lag on Large XML, Single-Row Bar, Clean Jump List) ----
   async function renderEditHtmlView() {
     ws.innerHTML = '<div class="loading-state">Tema kodu yükleniyor...</div>';
     try {
@@ -4093,12 +4168,12 @@
 
       const buildJumpOptions = (inf) => {
         const opts = ['<option value="">Widget / Bölüme Atla...</option>'];
-        if (inf.skin_line > 0) opts.push(`<option value="${inf.skin_line}">🎨 &lt;b:skin&gt; CSS · Satır ${inf.skin_line}</option>`);
+        if (inf.skin_line > 0) opts.push(`<option value="${inf.skin_line}">&lt;b:skin&gt; CSS · Satır ${inf.skin_line}</option>`);
         (inf.widgets || []).forEach((w) => {
-          opts.push(`<option value="${w.line}">🧩 ${esc(w.id)} · ${esc(w.type)} · Satır ${w.line}</option>`);
+          opts.push(`<option value="${w.line}">${esc(w.id)} · ${esc(w.type)} · Satır ${w.line}</option>`);
         });
         (inf.sections || []).forEach((sec) => {
-          opts.push(`<option value="${sec.line}">📦 Bölüm: ${esc(sec.id)} · Satır ${sec.line}</option>`);
+          opts.push(`<option value="${sec.line}">Bölüm: ${esc(sec.id)} · Satır ${sec.line}</option>`);
         });
         return opts.join('');
       };
@@ -4119,175 +4194,185 @@
               <button type="button" class="icon-btn sm" id="ehHistoryBtn" title="Sürüm Geçmişi">${msIcon('history', 18)}</button>
               <button type="button" class="icon-btn sm" id="ehPreviewBtn" title="Cihaz Önizleme">${msIcon('desktop', 18)}</button>
               <a class="icon-btn sm" href="${apiUrl()}?action=export_blogger_theme_xml&blog_id=${state.blogId}" title="XML indir">${msIcon('download', 18)}</a>
-              <button type="button" class="btn-orange" id="ehSaveBtn">${msIcon('check', 16)} Kaydet</button>
+              <button type="button" class="btn-orange btn-sm" id="ehSaveBtn">${msIcon('check', 15)} <span>Kaydet</span></button>
             </div>
           </div>
           <div class="html-ed-replace-bar" id="ehReplaceBar">
-            <input type="search" id="ehFindInput" class="html-ed-search" placeholder="Kodda ara · Enter" style="width:190px;">
-            <input type="text" id="ehReplaceInput" class="html-ed-search" placeholder="Bununla değiştir" style="width:190px;">
+            <input type="search" id="ehFindInput" class="html-ed-search" placeholder="Kodda ara · Enter">
+            <input type="text" id="ehReplaceInput" class="html-ed-search" placeholder="Bununla değiştir">
             <button type="button" class="btn-outline btn-sm" id="ehFindNextBtn">Sonraki</button>
             <button type="button" class="btn-outline btn-sm" id="ehReplaceOneBtn">Değiştir</button>
             <button type="button" class="btn-outline btn-sm" id="ehReplaceAllBtn">Tümünü Değiştir</button>
           </div>
           <div class="html-ed-body">
-            <div class="html-ed-gutter" id="ehGutter" aria-hidden="true"><div class="html-ed-gutter-inner" id="ehGutterInner">1</div></div>
-            <textarea id="ehXmlCode" class="html-ed-area" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="off" placeholder="Blogger tema XML / HTML kodunuzu buraya yazın..."></textarea>
+            <textarea id="ehXmlCode" class="html-ed-area" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="soft" placeholder="Blogger tema XML / HTML kodunuzu buraya yazın..."></textarea>
+          </div>
+          <div class="html-ed-footer" id="ehFooterBar">
+            <div class="html-ed-foot-left">
+              <button type="button" class="btn-outline btn-sm" id="ehPrevPageBtn">‹ Önceki</button>
+              <span class="html-ed-range" id="ehRangeInfo">Satır 1–1</span>
+              <button type="button" class="btn-outline btn-sm" id="ehNextPageBtn">Sonraki ›</button>
+            </div>
+            <div class="html-ed-foot-right">
+              <input type="number" id="ehGotoLineInput" class="html-ed-goto" min="1" placeholder="Satır no">
+              <button type="button" class="btn-outline btn-sm" id="ehToggleModeBtn" title="Hızlı sayfalı mod / Tüm kodu göster">Tüm Kod</button>
+            </div>
           </div>
         </div>
       `;
 
       const area = document.getElementById('ehXmlCode');
-      const gutter = document.getElementById('ehGutter');
-      const gutterInner = document.getElementById('ehGutterInner');
       const metaEl = document.getElementById('ehMeta');
       const statusEl = document.getElementById('ehXmlStatus');
       const jumpSel = document.getElementById('ehJumpSelect');
       const replaceBar = document.getElementById('ehReplaceBar');
       const saveBtn = document.getElementById('ehSaveBtn');
+      const prevBtn = document.getElementById('ehPrevPageBtn');
+      const nextBtn = document.getElementById('ehNextPageBtn');
+      const rangeInfoEl = document.getElementById('ehRangeInfo');
+      const gotoIn = document.getElementById('ehGotoLineInput');
+      const modeToggleBtn = document.getElementById('ehToggleModeBtn');
 
-      // Direct assignment avoids escaping/unescaping huge XML strings through innerHTML
-      area.value = rawXml;
-
-      const LINE_HEIGHT = 20;
-      const PAD_TOP = 12;
+      const WIN_LINES = 220;
+      const MAX_WIN_CHARS = 32000;
+      let xmlLines = rawXml.split('\n');
+      let fullMode = xmlLines.length <= 320 && rawXml.length <= 36000;
+      let winStart = 0;
+      let winLen = xmlLines.length;
       let dirty = false;
-      let lowerCache = null;
-      let gutterRaf = 0;
-      let recountTimer = null;
-      let lastStartLine = -1;
-      let lastEndLine = -1;
+      let windowDirty = false;
       let lastMetaStr = '';
-
-      const countLinesFast = (str) => {
-        if (!str) return 1;
-        let count = 1;
-        let pos = -1;
-        while ((pos = str.indexOf('\n', pos + 1)) !== -1) count++;
-        return count;
-      };
-      const countLinesUpTo = (str, idx) => {
-        let count = 1;
-        let pos = -1;
-        while ((pos = str.indexOf('\n', pos + 1)) !== -1 && pos < idx) count++;
-        return count;
-      };
-
-      let totalLines = (insp && insp.line_count > 0) ? insp.line_count : countLinesFast(rawXml);
+      let lastFindLine = 0;
+      let lastFindCol = 0;
 
       const updateMeta = () => {
-        const nextStr = `${tplData.theme_name || 'Tema'} · ${totalLines} satır${dirty ? ' · Değiştirildi' : ''}`;
+        const nextStr = `${tplData.theme_name || 'Tema'} · ${xmlLines.length} satır${dirty ? ' · Değiştirildi' : ''}`;
         if (nextStr !== lastMetaStr) {
           lastMetaStr = nextStr;
           metaEl.textContent = nextStr;
         }
       };
 
-      // Virtualized viewport gutter: renders only ~40-60 visible line numbers for 60fps on 10,000+ line XML
-      const renderVisibleGutter = (force = false) => {
-        const scrollTop = area.scrollTop;
-        const viewH = area.clientHeight || 500;
-        const firstLine = Math.max(1, Math.floor((scrollTop - PAD_TOP) / LINE_HEIGHT) + 1);
-        const visibleCount = Math.ceil(viewH / LINE_HEIGHT) + 4;
-        const lastLine = Math.min(totalLines, firstLine + visibleCount);
-        const offsetY = PAD_TOP + (firstLine - 1) * LINE_HEIGHT - scrollTop;
-
-        if (force || firstLine !== lastStartLine || lastLine !== lastEndLine) {
-          lastStartLine = firstLine;
-          lastEndLine = lastLine;
-          let buf = '';
-          for (let i = firstLine; i <= lastLine; i++) buf += i + '\n';
-          gutterInner.textContent = buf;
-          const digits = String(Math.max(999, totalLines)).length;
-          const neededW = Math.max(54, digits * 8 + 18);
-          if (gutter.style.width !== neededW + 'px') gutter.style.width = neededW + 'px';
+      const computeWindowLen = (startIdx) => {
+        if (fullMode) return xmlLines.length;
+        let len = 0;
+        let chars = 0;
+        while (startIdx + len < xmlLines.length && len < WIN_LINES) {
+          const lineChars = xmlLines[startIdx + len].length + 1;
+          if (len > 0 && chars + lineChars > MAX_WIN_CHARS) break;
+          chars += lineChars;
+          len++;
         }
-        gutterInner.style.transform = `translate3d(0, ${offsetY}px, 0)`;
+        return Math.max(1, len);
       };
 
-      const scheduleGutterSync = (force = false) => {
-        if (force) {
-          lastStartLine = -1;
-          lastEndLine = -1;
-        }
-        if (gutterRaf) return;
-        gutterRaf = requestAnimationFrame(() => {
-          gutterRaf = 0;
-          renderVisibleGutter(force);
-        });
+      const updateFooter = () => {
+        const total = xmlLines.length;
+        const startNum = winStart + 1;
+        const endNum = Math.min(total, winStart + winLen);
+        rangeInfoEl.textContent = fullMode
+          ? `Tümü · ${total} satır`
+          : `Satır ${startNum}–${endNum} / ${total}`;
+        prevBtn.disabled = fullMode || winStart <= 0;
+        nextBtn.disabled = fullMode || endNum >= total;
+        prevBtn.style.display = fullMode ? 'none' : '';
+        nextBtn.style.display = fullMode ? 'none' : '';
+        modeToggleBtn.textContent = fullMode ? 'Hızlı Mod' : 'Tüm Kod';
+        gotoIn.max = String(total);
       };
 
-      const refreshCountsNow = () => {
-        clearTimeout(recountTimer);
-        recountTimer = null;
-        totalLines = countLinesFast(area.value);
+      const commitWindow = () => {
+        if (!windowDirty) return;
+        const edited = area.value.split('\n');
+        xmlLines.splice(winStart, winLen, ...edited);
+        winLen = edited.length;
+        windowDirty = false;
         updateMeta();
-        renderVisibleGutter(true);
+        updateFooter();
       };
 
-      const scheduleRecount = () => {
-        clearTimeout(recountTimer);
-        recountTimer = setTimeout(() => {
-          recountTimer = null;
-          const nextLines = countLinesFast(area.value);
-          if (nextLines !== totalLines) {
-            totalLines = nextLines;
-            updateMeta();
-            renderVisibleGutter(true);
-          }
-        }, 160);
+      const getFullXml = () => {
+        commitWindow();
+        return xmlLines.join('\n');
       };
 
-      updateMeta();
-      renderVisibleGutter(true);
+      const loadWindow = (startIdx) => {
+        commitWindow();
+        if (fullMode) {
+          winStart = 0;
+          winLen = xmlLines.length;
+          area.value = xmlLines.join('\n');
+        } else {
+          winStart = Math.max(0, Math.min(xmlLines.length - 1, startIdx));
+          winLen = computeWindowLen(winStart);
+          area.value = xmlLines.slice(winStart, winStart + winLen).join('\n');
+        }
+        windowDirty = false;
+        area.scrollTop = 0;
+        updateMeta();
+        updateFooter();
+      };
 
-      area.addEventListener('input', (e) => {
-        lowerCache = null;
+      loadWindow(0);
+
+      // Zero-overhead input listener: NEVER serializes area.value or touches layout during typing
+      area.addEventListener('input', () => {
+        windowDirty = true;
         if (!dirty) {
           dirty = true;
           updateMeta();
         }
-        const it = (e && e.inputType) ? e.inputType : '';
-        if (it === 'insertLineBreak' || it === 'insertParagraph') {
-          totalLines++;
-          updateMeta();
-          scheduleGutterSync(true);
-        } else {
-          scheduleRecount();
-        }
       });
 
-      area.addEventListener('scroll', () => {
-        scheduleGutterSync(false);
-      }, { passive: true });
-
-      if (typeof ResizeObserver !== 'undefined') {
-        const ehRo = new ResizeObserver(() => scheduleGutterSync(true));
-        ehRo.observe(area);
-      }
-
-      const jumpToLine = (lineNum) => {
-        const ln = parseInt(lineNum, 10);
-        if (!ln || ln < 1) return;
-        const val = area.value;
-        let charPos = 0;
-        let curLine = 1;
-        while (curLine < ln) {
-          const nl = val.indexOf('\n', charPos);
-          if (nl === -1) { charPos = val.length; break; }
-          charPos = nl + 1;
-          curLine++;
+      const jumpToLine = (lineNum, selectStartCol = 0, selectLen = -1) => {
+        commitWindow();
+        const ln = Math.max(1, Math.min(xmlLines.length, parseInt(lineNum, 10) || 1));
+        const targetIdx = ln - 1;
+        if (!fullMode && (targetIdx < winStart || targetIdx >= winStart + winLen)) {
+          loadWindow(Math.max(0, targetIdx - 12));
         }
-        let lineEnd = val.indexOf('\n', charPos);
-        if (lineEnd === -1) lineEnd = val.length;
+        const localIdx = targetIdx - winStart;
+        let charPos = 0;
+        for (let i = 0; i < localIdx; i++) {
+          charPos += (xmlLines[winStart + i] ? xmlLines[winStart + i].length : 0) + 1;
+        }
+        const curLineText = xmlLines[targetIdx] || '';
+        const selFrom = charPos + Math.max(0, selectStartCol);
+        const selTo = selectLen >= 0 ? (selFrom + selectLen) : (charPos + curLineText.length);
         area.focus();
-        area.setSelectionRange(charPos, lineEnd);
-        area.scrollTop = Math.max(0, PAD_TOP + (ln - 5) * LINE_HEIGHT);
-        renderVisibleGutter(true);
+        area.setSelectionRange(selFrom, selTo);
+        // Approximate vertical scroll smoothly without expensive DOM scans
+        const ratio = winLen > 1 ? (localIdx / winLen) : 0;
+        area.scrollTop = Math.max(0, Math.round(area.scrollHeight * ratio - area.clientHeight * 0.25));
       };
 
       jumpSel.onchange = () => {
         if (jumpSel.value) jumpToLine(jumpSel.value);
         jumpSel.value = '';
+      };
+
+      prevBtn.onclick = () => {
+        commitWindow();
+        if (winStart <= 0) return;
+        loadWindow(Math.max(0, winStart - WIN_LINES));
+      };
+      nextBtn.onclick = () => {
+        commitWindow();
+        if (winStart + winLen >= xmlLines.length) return;
+        loadWindow(winStart + winLen);
+      };
+      gotoIn.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const n = parseInt(gotoIn.value, 10);
+          if (n > 0) jumpToLine(n);
+        }
+      });
+      modeToggleBtn.onclick = () => {
+        commitWindow();
+        fullMode = !fullMode;
+        loadWindow(fullMode ? 0 : winStart);
+        toast(fullMode ? 'Tüm kod yüklendi.' : 'Hızlı sayfalı mod etkinleştirildi.');
       };
 
       document.getElementById('ehToggleReplaceBtn').onclick = () => {
@@ -4305,9 +4390,8 @@
             area.value = area.value.substring(0, s) + '  ' + area.value.substring(en);
             area.selectionStart = area.selectionEnd = s + 2;
           }
-          lowerCache = null;
+          windowDirty = true;
           if (!dirty) { dirty = true; updateMeta(); }
-          scheduleRecount();
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
           saveBtn.click();
@@ -4318,28 +4402,34 @@
         }
       });
 
-      // Find & Replace (cached lowercase & zero-allocation line lookup)
-      let lastFindPos = 0;
+      // Full-file Find & Replace across all xmlLines (instant jump to matching window)
       const findIn = document.getElementById('ehFindInput');
       const repIn = document.getElementById('ehReplaceInput');
       const doFindNext = () => {
         const q = findIn.value;
         if (!q) return false;
-        if (lowerCache === null) lowerCache = area.value.toLowerCase();
+        commitWindow();
         const ql = q.toLowerCase();
-        let idx = lowerCache.indexOf(ql, lastFindPos);
-        if (idx === -1) idx = lowerCache.indexOf(ql, 0);
-        if (idx === -1) { toast('Bulunamadı: ' + q); return false; }
-        lastFindPos = idx + ql.length;
-        area.focus();
-        area.setSelectionRange(idx, idx + ql.length);
-        const lineBefore = countLinesUpTo(area.value, idx);
-        area.scrollTop = Math.max(0, PAD_TOP + (lineBefore - 6) * LINE_HEIGHT);
-        renderVisibleGutter(true);
-        return true;
+        const total = xmlLines.length;
+        for (let pass = 0; pass < 2; pass++) {
+          const startL = pass === 0 ? lastFindLine : 0;
+          const endL = pass === 0 ? total : Math.min(total, lastFindLine + 1);
+          for (let li = startL; li < endL; li++) {
+            const fromCol = (pass === 0 && li === lastFindLine) ? lastFindCol : 0;
+            const idx = xmlLines[li].toLowerCase().indexOf(ql, fromCol);
+            if (idx !== -1) {
+              lastFindLine = li;
+              lastFindCol = idx + ql.length;
+              jumpToLine(li + 1, idx, ql.length);
+              return true;
+            }
+          }
+        }
+        toast('Bulunamadı: ' + q);
+        return false;
       };
       findIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doFindNext(); } });
-      findIn.addEventListener('input', () => { lastFindPos = 0; });
+      findIn.addEventListener('input', () => { lastFindLine = winStart; lastFindCol = 0; });
       document.getElementById('ehFindNextBtn').onclick = doFindNext;
       document.getElementById('ehReplaceOneBtn').onclick = () => {
         const q = findIn.value;
@@ -4354,30 +4444,37 @@
             area.value = area.value.substring(0, s) + r + area.value.substring(en);
             area.setSelectionRange(s, s + r.length);
           }
-          lastFindPos = s + r.length;
-          lowerCache = null;
+          windowDirty = true;
           dirty = true;
-          refreshCountsNow();
+          updateMeta();
+          commitWindow();
         }
         doFindNext();
       };
       document.getElementById('ehReplaceAllBtn').onclick = () => {
         const q = findIn.value;
         if (!q) return;
-        const parts = area.value.split(q);
-        const count = parts.length - 1;
+        commitWindow();
+        const rep = repIn.value;
+        let count = 0;
+        for (let i = 0; i < xmlLines.length; i++) {
+          if (xmlLines[i].includes(q)) {
+            const parts = xmlLines[i].split(q);
+            count += parts.length - 1;
+            xmlLines[i] = parts.join(rep);
+          }
+        }
         if (count === 0) { toast('Eşleşme bulunamadı.'); return; }
-        area.value = parts.join(repIn.value);
-        lowerCache = null;
         dirty = true;
-        refreshCountsNow();
+        windowDirty = false;
+        loadWindow(winStart);
         toast(`${count} eşleşme değiştirildi.`);
       };
 
       // Validate XML Structure without saving
       document.getElementById('ehValidateBtn').onclick = async () => {
         try {
-          const res = await apiPost('validate_blogger_template', { xml: area.value });
+          const res = await apiPost('validate_blogger_template', { xml: getFullXml() });
           insp = res.inspection || {};
           jumpSel.innerHTML = buildJumpOptions(insp);
           if (insp.xml_valid) {
@@ -4407,20 +4504,21 @@
         saveBtn.disabled = true;
         saveBtn.textContent = 'Kaydediliyor...';
         try {
-          const res = await apiPost('save_blogger_template', { xml: area.value });
+          const res = await apiPost('save_blogger_template', { xml: getFullXml() });
           state.blog = res.blog;
           dirty = false;
           insp = res.inspection || insp;
           jumpSel.innerHTML = buildJumpOptions(insp);
           statusEl.className = 'html-ed-status ' + (insp.xml_valid !== false ? 'ok' : 'warn');
           statusEl.textContent = insp.xml_valid !== false ? 'XML Geçerli' : `${(insp.xml_warnings || []).length} Uyarı`;
-          refreshCountsNow();
+          updateMeta();
+          updateFooter();
           toast(`Tema kodu kaydedildi · ${res.section_count || 0} bölüm · ${res.synced_widgets || 0} widget`);
         } catch (err) {
           toast('Kaydetme hatası: ' + err.message);
         } finally {
           saveBtn.disabled = false;
-          saveBtn.innerHTML = `${msIcon('check', 16)} Kaydet`;
+          saveBtn.innerHTML = `${msIcon('check', 15)} <span>Kaydet</span>`;
         }
       };
     } catch (err) {
@@ -5328,8 +5426,7 @@
               <div class="sec-row-title">Passkey ${passkeys.length ? `<span class="sec-pill-ok">${passkeys.length} kayıtlı</span>` : '<span class="sec-pill-off">Kapalı</span>'}</div>
               <div class="sec-row-sub">Parmak izi, Face ID, ekran kilidi veya donanım anahtarı ile şifresiz giriş</div>
             </div>
-            <div class="sec-row-act" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-              <input type="text" id="secPasskeyLabel" placeholder="Ad (isteğe bağlı)" maxlength="60" style="width:130px;padding:5px 8px;font-size:12px;border:1px solid var(--border);border-radius:6px;">
+            <div class="sec-row-act">
               <button type="button" class="btn-orange btn-sm" id="secAddPasskeyBtn">${msIcon('add', 15)} Ekle</button>
             </div>
           </div>
@@ -5532,8 +5629,10 @@
             const cred = await navigator.credentials.create({ publicKey: pubKey });
             if (!cred || !cred.response) throw new Error('Passkey oluşturma iptal edildi.');
             const transports = typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : [];
-            const labelEl = document.getElementById('secPasskeyLabel');
-            const customLabel = labelEl ? labelEl.value.trim() : '';
+            let customLabel = '';
+            try {
+              customLabel = (prompt('Bu Passkey için kısa bir ad yazın — boş bırakabilirsiniz:', '') || '').trim();
+            } catch (_) {}
             await apiPost('passkey_register_verify', {
               clientDataJSON: bufToB64Url(cred.response.clientDataJSON),
               attestationObject: bufToB64Url(cred.response.attestationObject),
@@ -7768,29 +7867,31 @@
       updateTrashBadge(counts.all || 0);
 
       const tabs = [
-        ['all', 'Tümü', counts.all || 0],
-        ['posts', 'Yayınlar', counts.posts || 0],
-        ['pages', 'Sayfalar', counts.pages || 0],
-        ['media', 'Dosyalar', counts.media || 0],
-        ['comments', 'Yorumlar', counts.comments || 0]
+        ['all', 'Tümü', 'delete', counts.all || 0],
+        ['posts', 'Yayınlar', 'article', counts.posts || 0],
+        ['pages', 'Sayfalar', 'description', counts.pages || 0],
+        ['media', 'Dosyalar', 'folder_file', counts.media || 0],
+        ['comments', 'Yorumlar', 'comment', counts.comments || 0]
       ];
-      const tabActiveCount = (tabs.find(([k]) => k === activeTab) || ['', '', 0])[2];
+      const tabActiveCount = (tabs.find(([k]) => k === activeTab) || ['', '', '', 0])[3];
 
       ws.innerHTML = `
-        <div class="section-toolbar posts-toolbar">
+        <div class="section-toolbar trash-toolbar">
           <div class="toolbar-left">
             <h2 style="margin:0;font-weight:500;">Çöp Kutusu</h2>
           </div>
-          <div class="toolbar-right" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <input type="search" id="trashSearchInput" class="html-ed-search" value="${esc(state.trashSearch || '')}" placeholder="Çöp kutusunda ara..." style="width:190px;">
-            ${tabActiveCount > 0 ? `<button type="button" class="btn-outline danger" id="trashEmptyBtn">${msIcon('delete', 16)} ${activeTab === 'all' ? 'Çöp Kutusunu Boşalt' : 'Bu Sekmeyi Boşalt'}</button>` : ''}
+          <div class="toolbar-right trash-toolbar-right">
+            <input type="search" id="trashSearchInput" class="html-ed-search trash-search-in" value="${esc(state.trashSearch || '')}" placeholder="Çöp kutusunda ara...">
+            ${tabActiveCount > 0 ? `<button type="button" class="btn-outline danger" id="trashEmptyBtn">${msIcon('delete', 16)} <span>${activeTab === 'all' ? 'Çöp Kutusunu Boşalt' : 'Bu Sekmeyi Boşalt'}</span></button>` : ''}
           </div>
         </div>
 
         <div class="tab-bar trash-tabs" style="margin-bottom:12px;">
-          ${tabs.map(([k, lbl, cnt]) => `
+          ${tabs.map(([k, lbl, ico, cnt]) => `
             <button type="button" class="tab-btn ${activeTab === k ? 'active' : ''}" data-trash-tab="${k}">
-              ${esc(lbl)} <span class="trash-tab-cnt">${cnt}</span>
+              ${msIcon(ico, 16)}
+              <span>${esc(lbl)}</span>
+              <span class="trash-tab-cnt">${cnt}</span>
             </button>
           `).join('')}
         </div>

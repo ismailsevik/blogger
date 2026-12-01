@@ -1,6 +1,6 @@
 {
-  "version": "1.0.3",
-  "build": 2026120102,
+  "version": "1.0.4",
+  "build": 2026120103,
   "released_at": "2026-12-01",
-  "notes": "Tema değişiminde özel CSS koruması, hızlı sanallaştırılmış HTML editörü, Passkey iyileştirmeleri, /uploads/dosya-adi URL biçimi, Çöp Kutusu (yayın/sayfa/dosya/yorum) ve editör kaydırma düzeltmesi."
+  "notes": "Orijinal Güvenlik tasarımı, Yayınlar/Sayfalar Tümü filtresinde Çöp Kutusu desteği, ikonlu Çöp Kutusu sekmeleri, hızlı sayfalı HTML editörü, tek satır araç çubuğu ve taşma (overflow) düzeltmeleri."
 }
