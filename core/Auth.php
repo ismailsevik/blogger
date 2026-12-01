@@ -31,8 +31,12 @@ class Auth
 
     private static function isHttps(): bool
     {
+        if (class_exists('Helpers') && method_exists('Helpers', 'isHttps')) {
+            return Helpers::isHttps();
+        }
         return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['SERVER_PORT'] ?? 80) == 443);
+            || (($_SERVER['SERVER_PORT'] ?? 80) == 443)
+            || strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
     }
 
     public static function clientIp(): string
@@ -496,6 +500,14 @@ class Auth
         $stmt = $pdo->prepare("SELECT id, credential_id, alg, sign_count, label, transports, last_used_at, created_at FROM user_passkeys WHERE user_id = ? ORDER BY id DESC");
         $stmt->execute([$userId]);
         return $stmt->fetchAll();
+    }
+
+    public static function listAllPasskeyCredentials(int $limit = 30): array
+    {
+        $pdo = Database::getConnection();
+        $limit = max(1, min(100, $limit));
+        $stmt = $pdo->query("SELECT credential_id, transports FROM user_passkeys ORDER BY id DESC LIMIT {$limit}");
+        return $stmt ? $stmt->fetchAll() : [];
     }
 
     public static function hasAnyPasskeys(?int $userId = null): bool

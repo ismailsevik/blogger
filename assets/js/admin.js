@@ -26,6 +26,10 @@
     commentFilter: 'published',
     statsRange: '7d',
     selectedPosts: new Set(),
+    trashTab: 'all',
+    trashSearch: '',
+    selectedTrash: new Set(),
+    trashCount: 0,
     updateStatus: null,
     updateAutoChecked: false
   };
@@ -150,7 +154,10 @@
     wallet: 'M200-200v-560 560Zm0 80q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v100h-80v-100H200v560h560v-100h80v100q0 33-23.5 56.5T760-120H200Zm320-160q-33 0-56.5-23.5T440-360v-240q0-33 23.5-56.5T520-680h280q33 0 56.5 23.5T880-600v240q0 33-23.5 56.5T800-280H520Zm280-80v-240H520v240h280Zm-160-60q25 0 42.5-17.5T700-480q0-25-17.5-42.5T640-540q-25 0-42.5 17.5T580-480q0 25 17.5 42.5T640-420Z',
     shopping_bag: 'M240-80q-33 0-56.5-23.5T160-160v-480q0-33 23.5-56.5T240-720h80q0-66 47-113t113-47q66 0 113 47t47 113h80q33 0 56.5 23.5T800-640v480q0 33-23.5 56.5T720-80H240Zm160-640h160q0-33-23.5-56.5T480-800q-33 0-56.5 23.5T400-720Z',
     crypto: 'M480-80q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm-40-160h80v-40h40q33 0 56.5-23.5T640-360v-40q0-24-13-43t-35-29q22-10 35-29t13-43v-40q0-33-23.5-56.5T560-640h-40v-40h-80v40H360v80h200v40H360v80h200v40H360v80h80v40Z',
-    system_update: 'M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z'
+    system_update: 'M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200ZM240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T720-160H240Z',
+    restore_from_trash: 'M440-320h80v-166l64 62 56-56-160-160-160 160 56 56 64-62v166ZM280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520Z',
+    description: 'M320-240h320v-80H320v80Zm0-160h320v-80H320v80ZM240-80q-33 0-56.5-23.5T160-160v-640q0-33 23.5-56.5T240-880h320l240 240v480q0 33-23.5 56.5T720-80H240Zm280-520v-200H240v640h480v-440H520Z',
+    folder_file: 'M160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h240l80 80h320q33 0 56.5 23.5T880-640v400q0 33-23.5 56.5T800-160H160Zm0-80h640v-400H447l-80-80H160v480Z'
   };
   const msIcon = (name, size = 18) =>
     `<span class="ms-ico"><svg viewBox="0 -960 960 960" width="${size}" height="${size}"><path fill="currentColor" d="${MS_PATHS[name] || ''}"/></svg></span>`;
@@ -458,7 +465,7 @@
   });
 
   // Clean Path Navigation (NO # hashbangs!)
-  const VALID_SECTIONS = ['posts', 'activity', 'stats', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading'];
+  const VALID_SECTIONS = ['posts', 'activity', 'stats', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'trash'];
   function navigate(sec, pushUrl = true) {
     if (!VALID_SECTIONS.includes(sec)) sec = 'posts';
     if (state.user && !canAccessSection(sec)) {
@@ -550,6 +557,7 @@
       } else {
         badge.style.display = 'none';
       }
+      updateTrashBadge(parseInt(data.trash_count || 0, 10));
 
       // Render blog switcher dropdown with direct /{slug}/admin/posts links
       const dd = document.getElementById('blogDropdownList');
@@ -573,6 +581,18 @@
       maybeAutoCheckUpdates();
     } catch (err) {
       ws.innerHTML = `<div class="card card-pad">Yükleme hatası: ${esc(err.message)}</div>`;
+    }
+  }
+
+  function updateTrashBadge(count) {
+    state.trashCount = Math.max(0, parseInt(count || 0, 10) || 0);
+    const el = document.getElementById('trashCountBadge');
+    if (!el) return;
+    if (state.trashCount > 0) {
+      el.textContent = state.trashCount;
+      el.style.display = 'inline-block';
+    } else {
+      el.style.display = 'none';
     }
   }
 
@@ -639,6 +659,7 @@
       case 'theme': return renderThemeSection();
       case 'settings': return renderSettingsSection();
       case 'reading': return renderReadingSection();
+      case 'trash': return renderTrashSection();
       default: return renderPostsSection('post');
     }
   }
@@ -913,10 +934,15 @@
       const runBulk = async (op, extra = {}) => {
         const ids = Array.from(state.selectedPosts);
         if (!ids.length) return;
-        if (op === 'delete' && !confirm(ids.length + ' öğeyi kalıcı olarak silmek istiyor musunuz?')) return;
+        if (op === 'delete' && !confirm(ids.length + ' öğeyi çöp kutusuna taşımak istiyor musunuz?')) return;
         try {
           await apiPost('bulk_posts', { ids, op, ...extra });
-          toast('İşlem tamamlandı.');
+          if (op === 'delete') {
+            updateTrashBadge((state.trashCount || 0) + ids.length);
+            toast(ids.length + ' öğe çöp kutusuna taşındı.');
+          } else {
+            toast('İşlem tamamlandı.');
+          }
           renderPostsSection(type);
         } catch (err) { toast(err.message); }
       };
@@ -981,10 +1007,11 @@
         btn.onclick = async () => {
           const id = parseInt(btn.dataset.id, 10);
           const op = btn.dataset.op;
-          if (op === 'delete' && !confirm('Bu öğeyi kalıcı olarak silmek istiyor musunuz?')) return;
+          if (op === 'delete' && !confirm('Bu öğeyi çöp kutusuna taşımak istiyor musunuz?')) return;
           try {
             await apiPost('bulk_posts', { ids: [id], op });
-            const msgMap = { delete: 'Silindi.', publish: 'Yayınlandı.', unlisted: 'Liste dışı yapıldı.', draft: 'Taslağa döndürüldü.' };
+            if (op === 'delete') updateTrashBadge((state.trashCount || 0) + 1);
+            const msgMap = { delete: 'Çöp kutusuna taşındı.', publish: 'Yayınlandı.', unlisted: 'Liste dışı yapıldı.', draft: 'Taslağa döndürüldü.' };
             toast(msgMap[op] || 'Güncellendi.');
             renderPostsSection(type);
           } catch (err) { toast(err.message); }
@@ -1487,9 +1514,14 @@
               await apiPost('comment_action', { id: cid, op: 'reply', content: text.trim() });
               toast('Yanıt yayınlandı.');
             } else {
-              if (op === 'delete' && !confirm('Yorum kalıcı olarak silinsin mi?')) return;
+              if (op === 'delete' && !confirm('Yorum çöp kutusuna taşınsın mı?')) return;
               await apiPost('comment_action', { id: cid, op });
-              toast('Yorum güncellendi.');
+              if (op === 'delete') {
+                updateTrashBadge((state.trashCount || 0) + 1);
+                toast('Yorum çöp kutusuna taşındı.');
+              } else {
+                toast('Yorum güncellendi.');
+              }
             }
             renderCommentsSection();
           };
@@ -3095,19 +3127,7 @@
     const active = state.themes.find((t) => t.id === state.blog.theme_id) || state.themes[0];
     const s = state.blog.settings_arr || {};
     const usingXml = !!parseInt(s.use_custom_template || 0, 10);
-    const meta = s.custom_template_meta || null;
-    const kbSize = s.custom_template_size ? Math.max(1, Math.round(s.custom_template_size / 1024)) : 0;
     const previewUrl = `${adminBase()}/preview/?t=${Date.now()}`;
-
-    const pillsHtml = usingXml && meta ? `
-      <div class="theme-meta-pills">
-        <span class="theme-pill accent">Blogger v${esc(meta.layout_version || 2)} XML</span>
-        <span class="theme-pill">${esc(meta.section_count || 0)} bölüm</span>
-        <span class="theme-pill">${esc(meta.widget_count || 0)} widget</span>
-        <span class="theme-pill">${esc(meta.var_count || 0)} değişken</span>
-        <span class="theme-pill">${esc(meta.script_count || 0)} JS</span>
-        ${kbSize ? `<span class="theme-pill">${kbSize} KB</span>` : ''}
-      </div>` : '';
 
     ws.innerHTML = `
       <div class="section-toolbar posts-toolbar theme-toolbar">
@@ -3133,7 +3153,6 @@
           <div style="font-size:12px;color:var(--orange-text);font-weight:600;text-transform:uppercase;">${usingXml ? 'Aktif Özel Blogger XML Teması' : 'Etkin Dahili Tema'}</div>
           <h3 style="margin:4px 0 6px;font-size:20px;font-weight:500;">${usingXml ? esc(s.custom_template_name || 'Özel HTML / XML Şablonu') : esc(active.name)}</h3>
           <p style="color:var(--muted);margin:0 0 10px;font-size:13px;">${usingXml ? 'Blogger XML şablon motoru etkin — skin değişkenleri ve widget şablonları doğrudan çalışır.' : esc(active.description)}</p>
-          ${pillsHtml}
           <div class="theme-card-actions">
             <button class="btn-orange" id="openCustomizerBtn">${msIcon('brush', 15)} <span>Özelleştir</span></button>
             <button class="btn-outline" id="openEditHtmlBtn">${msIcon('code', 15)} <span>HTML Düzenle</span></button>
@@ -3816,11 +3835,12 @@
           </details>` : ''}
         `;
 
+        const hasSavedCustomCss = !!String(vd.custom_css || '').trim();
         modalBody.innerHTML = `
           <div class="tab-bar">
             ${groups.length ? `<button type="button" class="tab-btn ${defaultTab === 'vars' ? 'active' : ''}" id="vdTabVars">${msIcon('palette', 15)} Tema Değişkenleri · ${totalVars}</button>` : ''}
             ${cssVars.length ? `<button type="button" class="tab-btn ${defaultTab === 'root' ? 'active' : ''}" id="vdTabRoot">${msIcon('brush', 15)} CSS :root · ${cssVars.length}</button>` : ''}
-            <button type="button" class="tab-btn" id="vdTabCode">${msIcon('code', 15)} Özel CSS & Kod</button>
+            <button type="button" class="tab-btn" id="vdTabCode">${msIcon('code', 15)} Özel CSS & Kod${hasSavedCustomCss ? ' <span class="theme-pill accent" style="margin-left:4px;font-size:10.5px;padding:1px 6px;">Kayıtlı</span>' : ''}</button>
           </div>
           ${groups.length ? `
           <div id="vdPaneVars" style="display:${defaultTab === 'vars' ? 'block' : 'none'};">
@@ -3839,12 +3859,27 @@
             ${cssRootHtml}
           </div>` : ''}
           <div id="vdPaneCode" style="display:none;">
-            <div class="field"><label>Özel CSS Ekle</label><textarea id="tcCss" class="code-textarea" style="min-height:130px;">${esc(vd.custom_css || '')}</textarea></div>
+            <div class="field">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+                <label style="margin:0;">Özel CSS Ekle</label>
+                <button type="button" class="btn-outline btn-sm" id="tcClearCssBtn" style="padding:2px 8px;font-size:11.5px;">CSS'i Temizle</button>
+              </div>
+              <textarea id="tcCss" class="code-textarea" style="min-height:130px;">${esc(vd.custom_css || '')}</textarea>
+              <small style="color:var(--muted);display:block;margin-top:4px;">Girilen özel CSS tema değiştirilse bile siz silene kadar kayıtlı kalır ve aktif temaya uygulanır.</small>
+            </div>
             <div class="field"><label>&lt;head&gt; İçi Ek Kod — Font, Meta, Script</label><textarea id="tcHead" class="code-textarea" style="min-height:85px;">${esc(vd.custom_head || '')}</textarea></div>
             <div class="field"><label>&lt;/body&gt; Öncesi Ek Kod — Analytics, JS</label><textarea id="tcFooter" class="code-textarea" style="min-height:85px;">${esc(vd.custom_footer || '')}</textarea></div>
           </div>
         `;
         modalFooter.innerHTML = `<button type="button" class="btn-outline" id="tcCancel">İptal</button><button type="button" class="btn-orange" id="tcSave">${msIcon('check', 16)} Temaya Uygula</button>`;
+        const clrXmlCssBtn = document.getElementById('tcClearCssBtn');
+        if (clrXmlCssBtn) {
+          clrXmlCssBtn.onclick = () => {
+            const el = document.getElementById('tcCss');
+            if (el) { el.value = ''; el.focus(); }
+            toast('Özel CSS alanı temizlendi. Kalıcı olarak silmek için kaydedin.');
+          };
+        }
 
         const tVars = document.getElementById('vdTabVars');
         const tRoot = document.getElementById('vdTabRoot');
@@ -3990,11 +4025,26 @@
             <option value="left" ${cfg.sidebar_position === 'left' ? 'selected' : ''}>Solda</option>
           </select>
         </div>
-        <div class="field"><label>Özel CSS Ekle</label><textarea id="tcCss" class="code-textarea" style="min-height:110px;">${esc(vd.custom_css || '')}</textarea></div>
+        <div class="field">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+            <label style="margin:0;">Özel CSS Ekle</label>
+            <button type="button" class="btn-outline btn-sm" id="tcClearCssBtn" style="padding:2px 8px;font-size:11.5px;">CSS'i Temizle</button>
+          </div>
+          <textarea id="tcCss" class="code-textarea" style="min-height:110px;">${esc(vd.custom_css || '')}</textarea>
+          <small style="color:var(--muted);display:block;margin-top:4px;">Girilen özel CSS tema değiştirilse bile siz silene kadar kayıtlı kalır ve aktif temaya uygulanır.</small>
+        </div>
         <div class="field"><label>&lt;head&gt; İçi Ek Kod</label><textarea id="tcHead" class="code-textarea" style="min-height:70px;">${esc(vd.custom_head || '')}</textarea></div>
         <div class="field"><label>&lt;/body&gt; Öncesi Ek Kod</label><textarea id="tcFooter" class="code-textarea" style="min-height:70px;">${esc(vd.custom_footer || '')}</textarea></div>
       `;
       modalFooter.innerHTML = `<button type="button" class="btn-outline" id="tcCancel">İptal</button><button type="button" class="btn-orange" id="tcSave">${msIcon('check', 16)} Bloga Uygula</button>`;
+      const clrBuiltInCssBtn = document.getElementById('tcClearCssBtn');
+      if (clrBuiltInCssBtn) {
+        clrBuiltInCssBtn.onclick = () => {
+          const el = document.getElementById('tcCss');
+          if (el) { el.value = ''; el.focus(); }
+          toast('Özel CSS alanı temizlendi. Kalıcı olarak silmek için kaydedin.');
+        };
+      }
       ['tcPrimary', 'tcBg', 'tcSurface', 'tcHeadBg', 'tcHeadTxt', 'tcText'].forEach((id) => {
         const pick = document.getElementById(id);
         const hex = document.getElementById(id + 'Hex');
@@ -4080,43 +4130,159 @@
             <button type="button" class="btn-outline btn-sm" id="ehReplaceAllBtn">Tümünü Değiştir</button>
           </div>
           <div class="html-ed-body">
-            <div class="html-ed-gutter" id="ehGutter" aria-hidden="true">1</div>
-            <textarea id="ehXmlCode" class="html-ed-area" spellcheck="false" wrap="off" placeholder="Blogger tema XML / HTML kodunuzu buraya yazın...">${esc(rawXml)}</textarea>
+            <div class="html-ed-gutter" id="ehGutter" aria-hidden="true"><div class="html-ed-gutter-inner" id="ehGutterInner">1</div></div>
+            <textarea id="ehXmlCode" class="html-ed-area" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="off" placeholder="Blogger tema XML / HTML kodunuzu buraya yazın..."></textarea>
           </div>
         </div>
       `;
 
       const area = document.getElementById('ehXmlCode');
       const gutter = document.getElementById('ehGutter');
+      const gutterInner = document.getElementById('ehGutterInner');
       const metaEl = document.getElementById('ehMeta');
       const statusEl = document.getElementById('ehXmlStatus');
       const jumpSel = document.getElementById('ehJumpSelect');
       const replaceBar = document.getElementById('ehReplaceBar');
       const saveBtn = document.getElementById('ehSaveBtn');
-      let dirty = false;
 
-      const updateGutter = () => {
-        const lines = area.value === '' ? 1 : area.value.split('\n').length;
-        let nums = '';
-        for (let i = 1; i <= lines; i++) nums += i + '\n';
-        gutter.textContent = nums;
-        metaEl.textContent = `${tplData.theme_name || 'Tema'} · ${lines} satır${dirty ? ' · Değiştirildi' : ''}`;
+      // Direct assignment avoids escaping/unescaping huge XML strings through innerHTML
+      area.value = rawXml;
+
+      const LINE_HEIGHT = 20;
+      const PAD_TOP = 12;
+      let dirty = false;
+      let lowerCache = null;
+      let gutterRaf = 0;
+      let recountTimer = null;
+      let lastStartLine = -1;
+      let lastEndLine = -1;
+      let lastMetaStr = '';
+
+      const countLinesFast = (str) => {
+        if (!str) return 1;
+        let count = 1;
+        let pos = -1;
+        while ((pos = str.indexOf('\n', pos + 1)) !== -1) count++;
+        return count;
       };
-      updateGutter();
-      area.addEventListener('input', () => { dirty = true; updateGutter(); });
-      area.addEventListener('scroll', () => { gutter.scrollTop = area.scrollTop; });
+      const countLinesUpTo = (str, idx) => {
+        let count = 1;
+        let pos = -1;
+        while ((pos = str.indexOf('\n', pos + 1)) !== -1 && pos < idx) count++;
+        return count;
+      };
+
+      let totalLines = (insp && insp.line_count > 0) ? insp.line_count : countLinesFast(rawXml);
+
+      const updateMeta = () => {
+        const nextStr = `${tplData.theme_name || 'Tema'} · ${totalLines} satır${dirty ? ' · Değiştirildi' : ''}`;
+        if (nextStr !== lastMetaStr) {
+          lastMetaStr = nextStr;
+          metaEl.textContent = nextStr;
+        }
+      };
+
+      // Virtualized viewport gutter: renders only ~40-60 visible line numbers for 60fps on 10,000+ line XML
+      const renderVisibleGutter = (force = false) => {
+        const scrollTop = area.scrollTop;
+        const viewH = area.clientHeight || 500;
+        const firstLine = Math.max(1, Math.floor((scrollTop - PAD_TOP) / LINE_HEIGHT) + 1);
+        const visibleCount = Math.ceil(viewH / LINE_HEIGHT) + 4;
+        const lastLine = Math.min(totalLines, firstLine + visibleCount);
+        const offsetY = PAD_TOP + (firstLine - 1) * LINE_HEIGHT - scrollTop;
+
+        if (force || firstLine !== lastStartLine || lastLine !== lastEndLine) {
+          lastStartLine = firstLine;
+          lastEndLine = lastLine;
+          let buf = '';
+          for (let i = firstLine; i <= lastLine; i++) buf += i + '\n';
+          gutterInner.textContent = buf;
+          const digits = String(Math.max(999, totalLines)).length;
+          const neededW = Math.max(54, digits * 8 + 18);
+          if (gutter.style.width !== neededW + 'px') gutter.style.width = neededW + 'px';
+        }
+        gutterInner.style.transform = `translate3d(0, ${offsetY}px, 0)`;
+      };
+
+      const scheduleGutterSync = (force = false) => {
+        if (force) {
+          lastStartLine = -1;
+          lastEndLine = -1;
+        }
+        if (gutterRaf) return;
+        gutterRaf = requestAnimationFrame(() => {
+          gutterRaf = 0;
+          renderVisibleGutter(force);
+        });
+      };
+
+      const refreshCountsNow = () => {
+        clearTimeout(recountTimer);
+        recountTimer = null;
+        totalLines = countLinesFast(area.value);
+        updateMeta();
+        renderVisibleGutter(true);
+      };
+
+      const scheduleRecount = () => {
+        clearTimeout(recountTimer);
+        recountTimer = setTimeout(() => {
+          recountTimer = null;
+          const nextLines = countLinesFast(area.value);
+          if (nextLines !== totalLines) {
+            totalLines = nextLines;
+            updateMeta();
+            renderVisibleGutter(true);
+          }
+        }, 160);
+      };
+
+      updateMeta();
+      renderVisibleGutter(true);
+
+      area.addEventListener('input', (e) => {
+        lowerCache = null;
+        if (!dirty) {
+          dirty = true;
+          updateMeta();
+        }
+        const it = (e && e.inputType) ? e.inputType : '';
+        if (it === 'insertLineBreak' || it === 'insertParagraph') {
+          totalLines++;
+          updateMeta();
+          scheduleGutterSync(true);
+        } else {
+          scheduleRecount();
+        }
+      });
+
+      area.addEventListener('scroll', () => {
+        scheduleGutterSync(false);
+      }, { passive: true });
+
+      if (typeof ResizeObserver !== 'undefined') {
+        const ehRo = new ResizeObserver(() => scheduleGutterSync(true));
+        ehRo.observe(area);
+      }
 
       const jumpToLine = (lineNum) => {
         const ln = parseInt(lineNum, 10);
         if (!ln || ln < 1) return;
-        const arr = area.value.split('\n');
+        const val = area.value;
         let charPos = 0;
-        for (let i = 0; i < Math.min(ln - 1, arr.length); i++) charPos += arr[i].length + 1;
-        const lineLen = (arr[ln - 1] || '').length;
+        let curLine = 1;
+        while (curLine < ln) {
+          const nl = val.indexOf('\n', charPos);
+          if (nl === -1) { charPos = val.length; break; }
+          charPos = nl + 1;
+          curLine++;
+        }
+        let lineEnd = val.indexOf('\n', charPos);
+        if (lineEnd === -1) lineEnd = val.length;
         area.focus();
-        area.setSelectionRange(charPos, charPos + lineLen);
-        area.scrollTop = Math.max(0, (ln - 5) * 19.375);
-        gutter.scrollTop = area.scrollTop;
+        area.setSelectionRange(charPos, lineEnd);
+        area.scrollTop = Math.max(0, PAD_TOP + (ln - 5) * LINE_HEIGHT);
+        renderVisibleGutter(true);
       };
 
       jumpSel.onchange = () => {
@@ -4133,10 +4299,15 @@
         if (e.key === 'Tab') {
           e.preventDefault();
           const s = area.selectionStart, en = area.selectionEnd;
-          area.value = area.value.substring(0, s) + '  ' + area.value.substring(en);
-          area.selectionStart = area.selectionEnd = s + 2;
-          dirty = true;
-          updateGutter();
+          if (typeof area.setRangeText === 'function') {
+            area.setRangeText('  ', s, en, 'end');
+          } else {
+            area.value = area.value.substring(0, s) + '  ' + area.value.substring(en);
+            area.selectionStart = area.selectionEnd = s + 2;
+          }
+          lowerCache = null;
+          if (!dirty) { dirty = true; updateMeta(); }
+          scheduleRecount();
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
           saveBtn.click();
@@ -4147,24 +4318,24 @@
         }
       });
 
-      // Find & Replace
+      // Find & Replace (cached lowercase & zero-allocation line lookup)
       let lastFindPos = 0;
       const findIn = document.getElementById('ehFindInput');
       const repIn = document.getElementById('ehReplaceInput');
       const doFindNext = () => {
         const q = findIn.value;
         if (!q) return false;
-        const low = area.value.toLowerCase();
+        if (lowerCache === null) lowerCache = area.value.toLowerCase();
         const ql = q.toLowerCase();
-        let idx = low.indexOf(ql, lastFindPos);
-        if (idx === -1) idx = low.indexOf(ql, 0);
+        let idx = lowerCache.indexOf(ql, lastFindPos);
+        if (idx === -1) idx = lowerCache.indexOf(ql, 0);
         if (idx === -1) { toast('Bulunamadı: ' + q); return false; }
         lastFindPos = idx + ql.length;
         area.focus();
         area.setSelectionRange(idx, idx + ql.length);
-        const lineBefore = area.value.slice(0, idx).split('\n').length;
-        area.scrollTop = Math.max(0, (lineBefore - 6) * 19.375);
-        gutter.scrollTop = area.scrollTop;
+        const lineBefore = countLinesUpTo(area.value, idx);
+        area.scrollTop = Math.max(0, PAD_TOP + (lineBefore - 6) * LINE_HEIGHT);
+        renderVisibleGutter(true);
         return true;
       };
       findIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doFindNext(); } });
@@ -4173,26 +4344,33 @@
       document.getElementById('ehReplaceOneBtn').onclick = () => {
         const q = findIn.value;
         if (!q) return;
-        const sel = area.value.substring(area.selectionStart, area.selectionEnd);
+        const s = area.selectionStart, en = area.selectionEnd;
+        const sel = area.value.substring(s, en);
         if (sel.toLowerCase() === q.toLowerCase()) {
-          const s = area.selectionStart;
           const r = repIn.value;
-          area.value = area.value.substring(0, s) + r + area.value.substring(area.selectionEnd);
-          area.setSelectionRange(s, s + r.length);
+          if (typeof area.setRangeText === 'function') {
+            area.setRangeText(r, s, en, 'select');
+          } else {
+            area.value = area.value.substring(0, s) + r + area.value.substring(en);
+            area.setSelectionRange(s, s + r.length);
+          }
           lastFindPos = s + r.length;
+          lowerCache = null;
           dirty = true;
-          updateGutter();
+          refreshCountsNow();
         }
         doFindNext();
       };
       document.getElementById('ehReplaceAllBtn').onclick = () => {
         const q = findIn.value;
         if (!q) return;
-        const count = area.value.split(q).length - 1;
+        const parts = area.value.split(q);
+        const count = parts.length - 1;
         if (count === 0) { toast('Eşleşme bulunamadı.'); return; }
-        area.value = area.value.split(q).join(repIn.value);
+        area.value = parts.join(repIn.value);
+        lowerCache = null;
         dirty = true;
-        updateGutter();
+        refreshCountsNow();
         toast(`${count} eşleşme değiştirildi.`);
       };
 
@@ -4236,7 +4414,7 @@
           jumpSel.innerHTML = buildJumpOptions(insp);
           statusEl.className = 'html-ed-status ' + (insp.xml_valid !== false ? 'ok' : 'warn');
           statusEl.textContent = insp.xml_valid !== false ? 'XML Geçerli' : `${(insp.xml_warnings || []).length} Uyarı`;
-          updateGutter();
+          refreshCountsNow();
           toast(`Tema kodu kaydedildi · ${res.section_count || 0} bölüm · ${res.synced_widgets || 0} widget`);
         } catch (err) {
           toast('Kaydetme hatası: ' + err.message);
@@ -5150,7 +5328,8 @@
               <div class="sec-row-title">Passkey ${passkeys.length ? `<span class="sec-pill-ok">${passkeys.length} kayıtlı</span>` : '<span class="sec-pill-off">Kapalı</span>'}</div>
               <div class="sec-row-sub">Parmak izi, Face ID, ekran kilidi veya donanım anahtarı ile şifresiz giriş</div>
             </div>
-            <div class="sec-row-act">
+            <div class="sec-row-act" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <input type="text" id="secPasskeyLabel" placeholder="Ad (isteğe bağlı)" maxlength="60" style="width:130px;padding:5px 8px;font-size:12px;border:1px solid var(--border);border-radius:6px;">
               <button type="button" class="btn-orange btn-sm" id="secAddPasskeyBtn">${msIcon('add', 15)} Ekle</button>
             </div>
           </div>
@@ -5353,20 +5532,26 @@
             const cred = await navigator.credentials.create({ publicKey: pubKey });
             if (!cred || !cred.response) throw new Error('Passkey oluşturma iptal edildi.');
             const transports = typeof cred.response.getTransports === 'function' ? cred.response.getTransports() : [];
-            const customLabel = prompt('Bu Passkey için kısa bir ad yazın — boş bırakabilirsiniz:', '') || '';
+            const labelEl = document.getElementById('secPasskeyLabel');
+            const customLabel = labelEl ? labelEl.value.trim() : '';
             await apiPost('passkey_register_verify', {
               clientDataJSON: bufToB64Url(cred.response.clientDataJSON),
               attestationObject: bufToB64Url(cred.response.attestationObject),
-              label: customLabel.trim(),
+              label: customLabel,
               transports
             });
             toast('Passkey başarıyla eklendi!');
             if (state.section === 'settings') renderSettingsSection();
             openSecurityModal('twofa');
           } catch (err) {
-            const msg = (err && err.name === 'NotAllowedError')
-              ? 'Passkey ekleme işlemi iptal edildi.'
-              : (err && err.message ? err.message : 'Passkey eklenemedi.');
+            let msg = (err && err.message) ? err.message : 'Passkey eklenemedi.';
+            if (err && err.name === 'NotAllowedError') {
+              msg = 'Passkey ekleme işlemi iptal edildi veya zaman aşımına uğradı.';
+            } else if (err && err.name === 'InvalidStateError') {
+              msg = 'Bu cihazda bu hesap için zaten kayıtlı bir Passkey bulunuyor.';
+            } else if (err && err.name === 'SecurityError') {
+              msg = 'Passkey yalnızca HTTPS alan adlarında veya localhost üzerinde çalışır.';
+            }
             toast(msg);
           } finally {
             addPkBtn.disabled = false;
@@ -7557,6 +7742,232 @@
         };
       });
     } catch (err) { ws.innerHTML = `<div class="card card-pad">${esc(err.message)}</div>`; }
+  }
+
+  // ==================== 9. TRASH (POSTS, PAGES, MEDIA, COMMENTS) ====================
+  async function renderTrashSection() {
+    ws.innerHTML = '<div class="loading-state">Çöp kutusu yükleniyor...</div>';
+    state.selectedTrash.clear();
+    const activeTab = state.trashTab || 'all';
+    const formatBytes = (b) => {
+      const n = Number(b) || 0;
+      if (n < 1024) return n + ' B';
+      if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace(/\.0$/, '') + ' KB';
+      return (n / (1024 * 1024)).toFixed(2).replace(/\.00$/, '') + ' MB';
+    };
+    const kindMeta = {
+      post: { label: 'Yayın', ico: 'article', cls: 'post' },
+      page: { label: 'Sayfa', ico: 'description', cls: 'page' },
+      media: { label: 'Dosya', ico: 'folder_file', cls: 'media' },
+      comment: { label: 'Yorum', ico: 'comment', cls: 'comment' }
+    };
+    try {
+      const data = await apiGet('list_trash', { tab: activeTab, q: state.trashSearch || '' });
+      const counts = data.counts || { all: 0, posts: 0, pages: 0, media: 0, comments: 0 };
+      const items = data.items || [];
+      updateTrashBadge(counts.all || 0);
+
+      const tabs = [
+        ['all', 'Tümü', counts.all || 0],
+        ['posts', 'Yayınlar', counts.posts || 0],
+        ['pages', 'Sayfalar', counts.pages || 0],
+        ['media', 'Dosyalar', counts.media || 0],
+        ['comments', 'Yorumlar', counts.comments || 0]
+      ];
+      const tabActiveCount = (tabs.find(([k]) => k === activeTab) || ['', '', 0])[2];
+
+      ws.innerHTML = `
+        <div class="section-toolbar posts-toolbar">
+          <div class="toolbar-left">
+            <h2 style="margin:0;font-weight:500;">Çöp Kutusu</h2>
+          </div>
+          <div class="toolbar-right" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <input type="search" id="trashSearchInput" class="html-ed-search" value="${esc(state.trashSearch || '')}" placeholder="Çöp kutusunda ara..." style="width:190px;">
+            ${tabActiveCount > 0 ? `<button type="button" class="btn-outline danger" id="trashEmptyBtn">${msIcon('delete', 16)} ${activeTab === 'all' ? 'Çöp Kutusunu Boşalt' : 'Bu Sekmeyi Boşalt'}</button>` : ''}
+          </div>
+        </div>
+
+        <div class="tab-bar trash-tabs" style="margin-bottom:12px;">
+          ${tabs.map(([k, lbl, cnt]) => `
+            <button type="button" class="tab-btn ${activeTab === k ? 'active' : ''}" data-trash-tab="${k}">
+              ${esc(lbl)} <span class="trash-tab-cnt">${cnt}</span>
+            </button>
+          `).join('')}
+        </div>
+
+        <div class="bulk-bar" id="trashBulkBar" style="display:none;margin-bottom:10px;">
+          <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;">
+            <input type="checkbox" id="trashSelectAll">
+            <span><strong id="trashSelCount">0</strong> seçili</span>
+          </label>
+          <div style="display:flex;gap:6px;margin-left:auto;flex-wrap:wrap;">
+            <button type="button" class="btn-orange btn-sm" id="trashBulkRestoreBtn">${msIcon('restore_from_trash', 15)} Geri Yükle</button>
+            <button type="button" class="btn-outline btn-sm danger" id="trashBulkDeleteBtn">${msIcon('delete', 15)} Kalıcı Sil</button>
+          </div>
+        </div>
+
+        <div class="post-list trash-list">
+          ${items.length === 0 ? `
+            <div class="card card-pad" style="text-align:center;color:var(--muted);padding:48px 20px;">
+              <div style="opacity:.45;margin-bottom:8px;">${msIcon('delete', 40)}</div>
+              <div style="font-size:15px;font-weight:500;color:var(--text);margin-bottom:4px;">Çöp kutusu boş</div>
+              <div style="font-size:13px;">Silinen yayınlar, sayfalar, dosyalar ve yorumlar burada saklanır. İstediğiniz zaman geri yükleyebilir veya kalıcı olarak silebilirsiniz.</div>
+            </div>
+          ` : items.map((it) => {
+            const km = kindMeta[it.kind] || kindMeta.post;
+            const key = `${it.kind}:${it.id}`;
+            const thumbHtml = (it.kind === 'media' && it.is_image && it.preview_url)
+              ? `<div class="post-thumb trash-thumb"><img src="${esc(it.preview_url)}" alt="" loading="lazy"></div>`
+              : (it.thumb ? `<div class="post-thumb trash-thumb"><img src="${esc(it.thumb)}" alt="" loading="lazy"></div>`
+                : `<div class="post-thumb trash-thumb kind-${km.cls}">${msIcon(km.ico, 20)}</div>`);
+            const sizePart = (it.kind === 'media' && it.file_size) ? `<span>•</span><span>${esc(formatBytes(it.file_size))}</span>` : '';
+            return `
+              <div class="post-row trash-row" data-trash-key="${esc(key)}">
+                <label class="trash-chk-wrap">
+                  <input type="checkbox" class="trash-item-chk" value="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}">
+                </label>
+                ${thumbHtml}
+                <div class="post-main" style="min-width:0;">
+                  <div class="trash-title-line">
+                    <span class="trash-kind-badge kind-${km.cls}">${esc(km.label)}</span>
+                    <span class="post-row-title" style="cursor:default;">${esc(it.title || 'Başlıksız')}</span>
+                  </div>
+                  ${it.subtitle ? `<div class="trash-sub-preview">${esc(it.subtitle)}</div>` : ''}
+                  <div class="post-row-sub">
+                    ${it.meta ? `<span>${esc(it.meta)}</span><span>•</span>` : ''}
+                    <span>Silinme: ${esc(it.deleted_formatted || it.deleted_at || '')}</span>
+                    ${sizePart}
+                  </div>
+                </div>
+                <div class="post-actions trash-actions">
+                  <button type="button" class="btn-outline btn-sm" data-trash-restore="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Geri yükle">${msIcon('restore_from_trash', 15)} <span>Geri Yükle</span></button>
+                  <button type="button" class="icon-btn sm danger" data-trash-purge="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Kalıcı olarak sil">${msIcon('delete', 18)}</button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      `;
+
+      ws.querySelectorAll('[data-trash-tab]').forEach((btn) => {
+        btn.onclick = () => {
+          state.trashTab = btn.dataset.trashTab;
+          renderTrashSection();
+        };
+      });
+
+      const searchIn = document.getElementById('trashSearchInput');
+      if (searchIn) {
+        let stTimer = null;
+        searchIn.oninput = () => {
+          clearTimeout(stTimer);
+          stTimer = setTimeout(() => {
+            state.trashSearch = searchIn.value.trim();
+            renderTrashSection();
+          }, 260);
+        };
+      }
+
+      const bulkBar = document.getElementById('trashBulkBar');
+      const selCountEl = document.getElementById('trashSelCount');
+      const selAllChk = document.getElementById('trashSelectAll');
+      const itemChks = Array.from(ws.querySelectorAll('.trash-item-chk'));
+
+      const syncTrashBulk = () => {
+        const n = state.selectedTrash.size;
+        if (bulkBar) bulkBar.style.display = n > 0 ? 'flex' : 'none';
+        if (selCountEl) selCountEl.textContent = String(n);
+        if (selAllChk) selAllChk.checked = itemChks.length > 0 && n === itemChks.length;
+      };
+
+      itemChks.forEach((chk) => {
+        chk.onchange = () => {
+          if (chk.checked) state.selectedTrash.add(chk.value);
+          else state.selectedTrash.delete(chk.value);
+          syncTrashBulk();
+        };
+      });
+      if (selAllChk) {
+        selAllChk.onchange = () => {
+          state.selectedTrash.clear();
+          itemChks.forEach((chk) => {
+            chk.checked = selAllChk.checked;
+            if (selAllChk.checked) state.selectedTrash.add(chk.value);
+          });
+          syncTrashBulk();
+        };
+      }
+
+      const selectedPayload = () => Array.from(state.selectedTrash).map((k) => {
+        const [kind, id] = k.split(':');
+        return { kind, id: parseInt(id, 10) };
+      });
+
+      const bulkRestoreBtn = document.getElementById('trashBulkRestoreBtn');
+      if (bulkRestoreBtn) {
+        bulkRestoreBtn.onclick = async () => {
+          const payload = selectedPayload();
+          if (!payload.length) return;
+          try {
+            const res = await apiPost('trash_restore', { items: payload });
+            toast(`${res.restored || payload.length} öğe geri yüklendi.`);
+            renderTrashSection();
+          } catch (err) { toast(err.message); }
+        };
+      }
+
+      const bulkDelBtn = document.getElementById('trashBulkDeleteBtn');
+      if (bulkDelBtn) {
+        bulkDelBtn.onclick = async () => {
+          const payload = selectedPayload();
+          if (!payload.length) return;
+          if (!confirm(`${payload.length} öğeyi kalıcı olarak silmek istiyor musunuz? Bu işlem geri alınamaz.`)) return;
+          try {
+            const res = await apiPost('trash_delete_permanent', { items: payload });
+            toast(`${res.deleted || payload.length} öğe kalıcı olarak silindi.`);
+            renderTrashSection();
+          } catch (err) { toast(err.message); }
+        };
+      }
+
+      const emptyBtn = document.getElementById('trashEmptyBtn');
+      if (emptyBtn) {
+        emptyBtn.onclick = async () => {
+          const msg = activeTab === 'all'
+            ? 'Çöp kutusundaki TÜM öğeler kalıcı olarak silinsin mi? Bu işlem geri alınamaz.'
+            : 'Bu sekmedeki tüm öğeler kalıcı olarak silinsin mi? Bu işlem geri alınamaz.';
+          if (!confirm(msg)) return;
+          try {
+            const res = await apiPost('trash_empty', { tab: activeTab });
+            toast(`${res.purged || 0} öğe kalıcı olarak silindi.`);
+            renderTrashSection();
+          } catch (err) { toast(err.message); }
+        };
+      }
+
+      ws.querySelectorAll('[data-trash-restore]').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            await apiPost('trash_restore', { kind: btn.dataset.kind, id: parseInt(btn.dataset.id, 10) });
+            toast('Öğe geri yüklendi.');
+            renderTrashSection();
+          } catch (err) { toast(err.message); }
+        };
+      });
+
+      ws.querySelectorAll('[data-trash-purge]').forEach((btn) => {
+        btn.onclick = async () => {
+          if (!confirm('Bu öğe kalıcı olarak silinsin mi? Bu işlem geri alınamaz.')) return;
+          try {
+            await apiPost('trash_delete_permanent', { kind: btn.dataset.kind, id: parseInt(btn.dataset.id, 10) });
+            toast('Öğe kalıcı olarak silindi.');
+            renderTrashSection();
+          } catch (err) { toast(err.message); }
+        };
+      });
+    } catch (err) {
+      ws.innerHTML = `<div class="card card-pad">${esc(err.message)}</div>`;
+    }
   }
 
   bootstrap();

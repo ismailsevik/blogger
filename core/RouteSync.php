@@ -95,7 +95,7 @@ class RouteSync
         if (!$isPrimary && $prefix !== '/') {
             $trackBridge($prefix);
             $trackBridge($prefix . '/admin');
-            $adminSubs = ['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'editor', 'preview', 'api', 'logout'];
+            $adminSubs = ['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'trash', 'editor', 'preview', 'api', 'logout'];
             foreach ($adminSubs as $sub) {
                 $trackBridge($prefix . '/admin/' . $sub);
             }
@@ -197,7 +197,7 @@ class RouteSync
             $keepDirs[trim($sp, '/')] = true;
         }
         $keepDirs['admin'] = true;
-        foreach (['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'editor', 'preview', 'api', 'logout'] as $sub) {
+        foreach (['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'trash', 'editor', 'preview', 'api', 'logout'] as $sub) {
             $keepDirs['admin/' . $sub] = true;
         }
 

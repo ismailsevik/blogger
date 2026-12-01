@@ -278,6 +278,32 @@
     return toStorageHtml(composeEl.innerHTML);
   }
 
+  // Keep Editor Topbar & Toolbar permanently locked to the visible viewport (prevents disappearance on mobile/desktop scroll)
+  function syncEditorViewport() {
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0);
+    }
+    const vv = window.visualViewport;
+    if (vv) {
+      document.documentElement.style.setProperty('--ed-vh', Math.round(vv.height) + 'px');
+      body.style.top = (vv.offsetTop > 0 ? Math.round(vv.offsetTop) : 0) + 'px';
+      body.style.height = Math.round(vv.height) + 'px';
+    } else {
+      document.documentElement.style.setProperty('--ed-vh', window.innerHeight + 'px');
+      body.style.top = '0px';
+      body.style.height = window.innerHeight + 'px';
+    }
+  }
+  syncEditorViewport();
+  window.addEventListener('scroll', () => {
+    if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
+  }, { passive: true });
+  window.addEventListener('resize', syncEditorViewport, { passive: true });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', syncEditorViewport);
+    window.visualViewport.addEventListener('scroll', syncEditorViewport);
+  }
+
   // Helper: Close all toolbar popovers
   const allPopIds = ['modeMenu', 'fontMenu', 'formatMenu', 'alignMenu', 'listMenu', 'edInsertMenu', 'edColorPop'];
   function closeAllPopovers(exceptId = '') {
@@ -288,16 +314,30 @@
       }
     });
   }
+  function positionMenuNearBtn(btn, menu) {
+    if (!btn || !menu) return;
+    syncEditorViewport();
+    const vv = window.visualViewport;
+    const vw = vv ? vv.width : window.innerWidth;
+    const vh = vv ? vv.height : window.innerHeight;
+    const vTop = vv ? vv.offsetTop : 0;
+    const r = btn.getBoundingClientRect();
+    const topPos = Math.max(vTop + 8, r.bottom + 6);
+    const availH = Math.max(150, (vTop + vh) - topPos - 10);
+    menu.style.maxHeight = availH + 'px';
+    menu.style.top = topPos + 'px';
+    const menuW = Math.max(menu.offsetWidth || 0, 210);
+    const leftPos = Math.min(vw - menuW - 8, Math.max(8, r.left));
+    menu.style.left = leftPos + 'px';
+  }
   function togglePopover(btn, menuId) {
     const menu = document.getElementById(menuId);
     if (!btn || !menu) return;
     const willOpen = !menu.classList.contains('open');
     closeAllPopovers();
     if (willOpen) {
-      const r = btn.getBoundingClientRect();
-      menu.style.top = (r.bottom + 6) + 'px';
-      menu.style.left = Math.min(window.innerWidth - 220, Math.max(8, r.left)) + 'px';
       menu.classList.add('open');
+      positionMenuNearBtn(btn, menu);
     }
   }
   document.addEventListener('click', () => closeAllPopovers());
@@ -523,10 +563,8 @@
     if (colorTitle) colorTitle.textContent = label;
     if (colorNative) colorNative.value = defHex;
     if (colorHexIn) colorHexIn.value = defHex;
-    const r = btn.getBoundingClientRect();
-    colorPop.style.top = (r.bottom + 6) + 'px';
-    colorPop.style.left = Math.min(window.innerWidth - 250, Math.max(10, r.left)) + 'px';
     colorPop.classList.add('open');
+    positionMenuNearBtn(btn, colorPop);
   };
   const foreBtn = document.getElementById('foreColorBtn');
   const hiliteBtn = document.getElementById('hiliteColorBtn');
@@ -606,6 +644,23 @@
     if (htmlEl.value.includes(oldUrl)) {
       htmlEl.value = htmlEl.value.split(oldUrl).join(newUrl);
       markDirty();
+    }
+  }
+
+  async function deleteMediaItem(id, currentName, onDeleted) {
+    if (!confirm(`"${currentName || 'Bu dosya'}" çöp kutusuna taşınsın mı?`)) return;
+    try {
+      const res = await fetch(`${apiUrl}?action=delete_media&blog_id=${blogId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+        body: JSON.stringify({ csrf, blog_id: blogId, id })
+      });
+      const data = await parseJsonSafe(res);
+      if (!data.ok) { toast(data.error || 'Dosya silinemedi'); return; }
+      toast('Dosya çöp kutusuna taşındı.');
+      if (typeof onDeleted === 'function') onDeleted(data);
+    } catch (err) {
+      toast('Hata: ' + err.message);
     }
   }
 
@@ -722,7 +777,10 @@
                 <div class="ed-gallery-thumb" data-insert-img="${safeUrl}" title="Yazıya ekle"><img src="${safeUrl}" alt=""></div>
                 <div class="ed-gallery-meta">
                   <span class="ed-gallery-name" title="${safeName}">${safeName}</span>
-                  <button type="button" class="ed-mini-btn" data-rename-id="${m.id}" data-cur-name="${safeName}">Ad Değiştir</button>
+                  <div style="display:flex;gap:4px;">
+                    <button type="button" class="ed-mini-btn" data-rename-id="${m.id}" data-cur-name="${safeName}">Ad Değiştir</button>
+                    <button type="button" class="ed-mini-btn" style="color:#c5221f;" data-del-img-id="${m.id}" data-cur-name="${safeName}">Sil</button>
+                  </div>
                 </div>
               </div>`;
           }).join('');
@@ -733,6 +791,12 @@
             btn.onclick = (e) => {
               e.stopPropagation();
               renameMediaItem(parseInt(btn.dataset.renameId, 10), btn.dataset.curName, loadImageGallery);
+            };
+          });
+          grid.querySelectorAll('[data-del-img-id]').forEach((btn) => {
+            btn.onclick = (e) => {
+              e.stopPropagation();
+              deleteMediaItem(parseInt(btn.dataset.delImgId, 10), btn.dataset.curName, loadImageGallery);
             };
           });
         } else {
@@ -876,7 +940,10 @@
                 <div class="ed-gallery-thumb" data-insert-vid="${safeUrl}" title="Yazıya ekle"><video src="${safeUrl}" muted preload="metadata"></video></div>
                 <div class="ed-gallery-meta">
                   <span class="ed-gallery-name" title="${safeName}">${safeName}</span>
-                  <button type="button" class="ed-mini-btn" data-vrename-id="${m.id}" data-cur-name="${safeName}">Ad Değiştir</button>
+                  <div style="display:flex;gap:4px;">
+                    <button type="button" class="ed-mini-btn" data-vrename-id="${m.id}" data-cur-name="${safeName}">Ad Değiştir</button>
+                    <button type="button" class="ed-mini-btn" style="color:#c5221f;" data-del-vid-id="${m.id}" data-cur-name="${safeName}">Sil</button>
+                  </div>
                 </div>
               </div>`;
           }).join('');
@@ -887,6 +954,12 @@
             btn.onclick = (e) => {
               e.stopPropagation();
               renameMediaItem(parseInt(btn.dataset.vrenameId, 10), btn.dataset.curName, loadVideoGallery);
+            };
+          });
+          grid.querySelectorAll('[data-del-vid-id]').forEach((btn) => {
+            btn.onclick = (e) => {
+              e.stopPropagation();
+              deleteMediaItem(parseInt(btn.dataset.delVidId, 10), btn.dataset.curName, loadVideoGallery);
             };
           });
         } else {
@@ -1020,6 +1093,7 @@
                     ${sz ? `<small>${sz}</small>` : ''}
                   </button>
                   <button type="button" class="ed-mini-btn" data-frename-id="${m.id}" data-cur-name="${safeName}">Ad Değiştir</button>
+                  <button type="button" class="ed-mini-btn" style="color:#c5221f;" data-del-file-id="${m.id}" data-cur-name="${safeName}">Sil</button>
                 </div>`;
             }).join('');
             wrap.querySelectorAll('[data-insert-doc]').forEach((el) => {
@@ -1032,6 +1106,12 @@
               btn.onclick = (e) => {
                 e.stopPropagation();
                 renameMediaItem(parseInt(btn.dataset.frenameId, 10), btn.dataset.curName, loadFileGallery);
+              };
+            });
+            wrap.querySelectorAll('[data-del-file-id]').forEach((btn) => {
+              btn.onclick = (e) => {
+                e.stopPropagation();
+                deleteMediaItem(parseInt(btn.dataset.delFileId, 10), btn.dataset.curName, loadFileGallery);
               };
             });
           } else {
@@ -1847,9 +1927,18 @@
 
   function positionElBar(target) {
     if (!elBar || !target) return;
+    const tb = document.getElementById('edToolbar');
+    const tbBottom = tb ? tb.getBoundingClientRect().bottom : 104;
     const r = target.getBoundingClientRect();
-    const topPos = r.top > 115 ? (r.top - 42) : Math.min(window.innerHeight - 48, r.bottom + 8);
-    elBar.style.top = Math.max(60, topPos) + 'px';
+    const vv = window.visualViewport;
+    const vh = vv ? (vv.offsetTop + vv.height) : window.innerHeight;
+    if (r.bottom < tbBottom || r.top > vh) {
+      elBar.classList.remove('open');
+      return;
+    }
+    const minTop = Math.round(tbBottom + 6);
+    const topPos = (r.top - 42) >= minTop ? (r.top - 42) : Math.min(vh - 48, r.bottom + 8);
+    elBar.style.top = Math.max(minTop, topPos) + 'px';
     elBar.style.left = Math.max(10, Math.min(window.innerWidth - 280, r.left)) + 'px';
     elBar.classList.add('open');
   }

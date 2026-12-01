@@ -285,6 +285,8 @@ class Blog
         if (!empty($opts['status']) && $opts['status'] !== 'all') {
             $where[] = "p.status = ?";
             $params[] = $opts['status'];
+        } else {
+            $where[] = "p.status != 'trash'";
         }
 
         if (!empty($opts['label'])) {
@@ -355,6 +357,8 @@ class Blog
         if (!empty($opts['status']) && $opts['status'] !== 'all') {
             $where[] = "status = ?";
             $params[] = $opts['status'];
+        } else {
+            $where[] = "status != 'trash'";
         }
         if (!empty($opts['label'])) {
             $where[] = (DB_DRIVER === 'mysql')
@@ -439,7 +443,7 @@ class Blog
         $sql = "SELECT p.*, u.name AS author_name, u.avatar AS author_avatar, u.bio AS author_bio,
                 (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.status = 'published') AS comment_count
                 FROM posts p LEFT JOIN users u ON u.id = p.author_id
-                WHERE p.blog_id = ? AND p.slug = ?";
+                WHERE p.blog_id = ? AND p.slug = ? AND p.status != 'trash'";
         $params = [$blogId, $slug];
         if ($type !== null && $type !== '') {
             $sql .= " AND p.type = ?";
@@ -472,6 +476,8 @@ class Blog
         $sql = "SELECT labels FROM posts WHERE blog_id = ? AND type = 'post' AND labels IS NOT NULL AND labels != ''";
         if ($publishedOnly) {
             $sql .= " AND status = 'published'";
+        } else {
+            $sql .= " AND status != 'trash'";
         }
         $stmt = $pdo->prepare($sql);
         $stmt->execute([$blogId]);
@@ -770,8 +776,8 @@ class Blog
                 }
                 if (!empty($toDelete)) {
                     $ph = implode(',', array_fill(0, count($toDelete), '?'));
-                    $delStmt = $pdo->prepare("DELETE FROM comments WHERE blog_id = ? AND id IN ($ph)");
-                    $delStmt->execute(array_merge([$blogId], $toDelete));
+                    $delStmt = $pdo->prepare("UPDATE comments SET prev_status = CASE WHEN status != 'trash' THEN status ELSE prev_status END, status = 'trash', deleted_at = ? WHERE blog_id = ? AND id IN ($ph)");
+                    $delStmt->execute(array_merge([date('Y-m-d H:i:s'), $blogId], $toDelete));
                     $affectedComments = $delStmt->rowCount();
                 }
             } else {

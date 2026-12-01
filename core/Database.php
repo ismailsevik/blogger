@@ -200,7 +200,9 @@ class Database
                 views INTEGER DEFAULT 0,
                 published_at $v50 NOT NULL,
                 created_at $v50 NOT NULL,
-                updated_at $v50 NOT NULL
+                updated_at $v50 NOT NULL,
+                deleted_at $v50 DEFAULT '',
+                prev_status $v50 DEFAULT ''
             )",
             "CREATE TABLE IF NOT EXISTS comments (
                 id $pk,
@@ -214,7 +216,9 @@ class Database
                 content $text NOT NULL,
                 status $v50 NOT NULL DEFAULT 'published',
                 ip_address $v100 DEFAULT '',
-                created_at $v50 NOT NULL
+                created_at $v50 NOT NULL,
+                deleted_at $v50 DEFAULT '',
+                prev_status $v50 DEFAULT ''
             )",
             "CREATE TABLE IF NOT EXISTS gadgets (
                 id $pk,
@@ -264,7 +268,9 @@ class Database
                 mime_type $v100 NOT NULL,
                 file_size INTEGER DEFAULT 0,
                 url $v255 NOT NULL,
-                created_at $v50 NOT NULL
+                created_at $v50 NOT NULL,
+                deleted_at $v50 DEFAULT '',
+                trash_path $v255 DEFAULT ''
             )",
             "CREATE TABLE IF NOT EXISTS subscribers (
                 id $pk,
@@ -447,6 +453,52 @@ class Database
         self::ensurePostColumns();
         self::ensureSubscriberColumns();
         self::ensureUserSecurityColumns();
+        self::ensureTrashColumns();
+    }
+
+    private static function ensureTrashColumns(): void
+    {
+        $pdo = self::$pdo;
+        $tables = [
+            'posts' => [
+                'deleted_at'  => DB_DRIVER === 'mysql' ? "VARCHAR(50) DEFAULT ''" : "TEXT DEFAULT ''",
+                'prev_status' => DB_DRIVER === 'mysql' ? "VARCHAR(50) DEFAULT ''" : "TEXT DEFAULT ''",
+            ],
+            'comments' => [
+                'deleted_at'  => DB_DRIVER === 'mysql' ? "VARCHAR(50) DEFAULT ''" : "TEXT DEFAULT ''",
+                'prev_status' => DB_DRIVER === 'mysql' ? "VARCHAR(50) DEFAULT ''" : "TEXT DEFAULT ''",
+            ],
+            'media' => [
+                'deleted_at' => DB_DRIVER === 'mysql' ? "VARCHAR(50) DEFAULT ''" : "TEXT DEFAULT ''",
+                'trash_path' => DB_DRIVER === 'mysql' ? "VARCHAR(255) DEFAULT ''" : "TEXT DEFAULT ''",
+            ],
+        ];
+        foreach ($tables as $tbl => $colsNeeded) {
+            try {
+                $existing = [];
+                if (DB_DRIVER === 'mysql') {
+                    $st = $pdo->query("SHOW COLUMNS FROM {$tbl}");
+                    if ($st) {
+                        foreach ($st->fetchAll() as $r) {
+                            $existing[strtolower((string)($r['Field'] ?? ''))] = true;
+                        }
+                    }
+                } else {
+                    $st = $pdo->query("PRAGMA table_info({$tbl})");
+                    if ($st) {
+                        foreach ($st->fetchAll() as $r) {
+                            $existing[strtolower((string)($r['name'] ?? ''))] = true;
+                        }
+                    }
+                }
+                foreach ($colsNeeded as $col => $def) {
+                    if (empty($existing[$col])) {
+                        $pdo->exec("ALTER TABLE {$tbl} ADD COLUMN {$col} {$def}");
+                    }
+                }
+            } catch (Throwable $ignore) {
+            }
+        }
     }
 
     private static function ensureUserSecurityColumns(): void

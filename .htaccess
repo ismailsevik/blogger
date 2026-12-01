@@ -13,7 +13,7 @@ Options -Indexes
 
     # Clean Primary Blog Admin & Installer URLs
     RewriteRule ^admin/?$ admin/index.php [QSA,L]
-    RewriteRule ^admin/(posts|stats|activity|comments|earnings|pages|layout|theme|settings|reading)/?$ admin/index.php?section=$1 [QSA,L]
+    RewriteRule ^admin/(posts|stats|activity|comments|earnings|pages|layout|theme|settings|reading|trash)/?$ admin/index.php?section=$1 [QSA,L]
     RewriteRule ^admin/logout/?$ admin/index.php?logout=1 [QSA,L]
     RewriteRule ^admin/editor(?:/(.*))?$ admin/editor.php?editor_path=$1 [QSA,L]
     RewriteRule ^admin/preview/?$ admin/preview.php [QSA,L]

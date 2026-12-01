@@ -102,7 +102,7 @@ if ($trimmedRoute === '/install') {
     require __DIR__ . '/install.php';
     exit;
 }
-if ($trimmedRoute === '/admin' || preg_match('#^/admin/(posts|stats|activity|comments|earnings|pages|layout|theme|settings|reading)$#', $trimmedRoute, $am)) {
+if ($trimmedRoute === '/admin' || preg_match('#^/admin/(posts|stats|activity|comments|earnings|pages|layout|theme|settings|reading|trash)$#', $trimmedRoute, $am)) {
     if (empty($_GET['blog_id'])) {
         $_GET['blog_id'] = (int)$blog['id'];
     }
@@ -928,8 +928,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'delet
         }
     }
     $ph = implode(',', array_fill(0, count($toDelete), '?'));
-    $pdo->prepare("DELETE FROM comments WHERE blog_id = ? AND id IN ($ph)")
-        ->execute(array_merge([(int)$blog['id']], $toDelete));
+    $pdo->prepare("UPDATE comments SET prev_status = CASE WHEN status != 'trash' THEN status ELSE prev_status END, status = 'trash', deleted_at = ? WHERE blog_id = ? AND id IN ($ph)")
+        ->execute(array_merge([date('Y-m-d H:i:s'), (int)$blog['id']], $toDelete));
     $cntStmt = $pdo->prepare("SELECT COUNT(*) FROM comments WHERE post_id = ? AND status = 'published'");
     $cntStmt->execute([(int)$cmRow['post_id']]);
     $remCount = (int)$cntStmt->fetchColumn();

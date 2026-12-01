@@ -4899,14 +4899,14 @@ class BloggerTemplateEngine
     /**
      * Inspect a Blogger XML template: jump list (widgets/sections/skin line numbers), variable groups & XML validation.
      */
-    public static function inspectTemplate(string $xml): array
+    public static function inspectTemplate(string $xml, bool $lightweight = false): array
     {
         $xml = self::ensureUtf8($xml);
         $lines = ($xml === '') ? 0 : (substr_count($xml, "\n") + 1);
         $skinLine = 0;
         $skinPos = stripos($xml, '<b:skin');
         if ($skinPos !== false) {
-            $skinLine = substr_count(substr($xml, 0, $skinPos), "\n") + 1;
+            $skinLine = ($skinPos > 0 ? substr_count($xml, "\n", 0, $skinPos) : 0) + 1;
         }
 
         // Build widget jump list with exact 1-based line numbers (for "Jump to Widget" in Edit HTML!)
@@ -4926,7 +4926,7 @@ class BloggerTemplateEngine
             $wId = trim((string)($t['attrs']['id'] ?? ''));
             $wType = trim((string)($t['attrs']['type'] ?? ''));
             $wTitle = trim((string)($t['attrs']['title'] ?? ''));
-            $lineNum = substr_count(substr($xml, 0, $idx), "\n") + 1;
+            $lineNum = ($idx > 0 ? substr_count($xml, "\n", 0, $idx) : 0) + 1;
             if ($wId !== '' || $wType !== '') {
                 $widgetsJump[] = [
                     'id' => $wId ?: $wType,
@@ -4953,7 +4953,7 @@ class BloggerTemplateEngine
             if (!$t) { $pos = $idx + 10; continue; }
             $sId = trim((string)($t['attrs']['id'] ?? ''));
             $sName = trim((string)($t['attrs']['name'] ?? ''));
-            $lineNum = substr_count(substr($xml, 0, $idx), "\n") + 1;
+            $lineNum = ($idx > 0 ? substr_count($xml, "\n", 0, $idx) : 0) + 1;
             if ($sId !== '') {
                 $sectionsJump[] = [
                     'id' => $sId,
@@ -4996,6 +4996,28 @@ class BloggerTemplateEngine
             if (stripos($xml, '<b:skin') === false && stripos($xml, '<style') === false) {
                 $warnings[] = 'Temada <b:skin> veya <style> CSS bloğu bulunmuyor.';
             }
+        }
+
+        if ($lightweight) {
+            return [
+                'theme_name' => '',
+                'layout_version' => 2,
+                'byte_size' => strlen($xml),
+                'line_count' => $lines,
+                'skin_line' => $skinLine,
+                'sections' => $sectionsJump,
+                'widgets' => $widgetsJump,
+                'section_count' => count($sectionsJump),
+                'widget_count' => count($widgetsJump),
+                'var_group_count' => 0,
+                'var_count' => 0,
+                'css_var_count' => 0,
+                'defaultmarkup_count' => 0,
+                'includable_count' => 0,
+                'script_count' => 0,
+                'xml_valid' => empty($warnings),
+                'xml_warnings' => $warnings,
+            ];
         }
 
         $extracted = self::extractThemeData($xml);

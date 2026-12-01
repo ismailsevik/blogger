@@ -561,6 +561,17 @@ if (!$user || $authView === 'invite'):
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   };
+  const parseJsonSafe = async (res) => {
+    const raw = await res.text();
+    const cleaned = raw.replace(/^\uFEFF/, '').trim();
+    try { return JSON.parse(cleaned); } catch (_) {
+      const idx = cleaned.lastIndexOf('{"ok":');
+      if (idx !== -1) {
+        try { return JSON.parse(cleaned.slice(idx)); } catch (__) {}
+      }
+      throw new Error('Sunucu geçersiz yanıt döndürdü (HTTP ' + res.status + ').');
+    }
+  };
   btn.addEventListener('click', async () => {
     if (errBox) errBox.style.display = 'none';
     if (!window.PublicKeyCredential || !navigator.credentials || !window.isSecureContext) {
@@ -579,7 +590,7 @@ if (!$user || $authView === 'invite'):
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'login_options', csrf, email: emailEl ? emailEl.value.trim() : '' })
       });
-      const opt = await optRes.json();
+      const opt = await parseJsonSafe(optRes);
       if (!opt.ok) throw new Error(opt.error || 'Passkey başlatılamadı.');
 
       const pubKey = {
@@ -589,11 +600,11 @@ if (!$user || $authView === 'invite'):
         userVerification: opt.userVerification || 'preferred'
       };
       if (Array.isArray(opt.allowCredentials) && opt.allowCredentials.length) {
-        pubKey.allowCredentials = opt.allowCredentials.map((c) => ({
-          type: 'public-key',
-          id: b64ToBuf(c.id),
-          transports: c.transports && c.transports.length ? c.transports : undefined
-        }));
+        pubKey.allowCredentials = opt.allowCredentials.map((c) => {
+          const item = { type: 'public-key', id: b64ToBuf(c.id) };
+          if (Array.isArray(c.transports) && c.transports.length) item.transports = c.transports;
+          return item;
+        });
       }
       const cred = await navigator.credentials.get({ publicKey: pubKey });
       if (!cred || !cred.response) throw new Error('Passkey doğrulaması iptal edildi.');
@@ -606,20 +617,23 @@ if (!$user || $authView === 'invite'):
         body: JSON.stringify({
           action: 'login_verify',
           csrf,
-          id: cred.id,
+          id: cred.rawId ? bufToB64(cred.rawId) : cred.id,
           clientDataJSON: bufToB64(cred.response.clientDataJSON),
           authenticatorData: bufToB64(cred.response.authenticatorData),
           signature: bufToB64(cred.response.signature),
           trust_device: trustChk && trustChk.checked ? 1 : 0
         })
       });
-      const ver = await verRes.json();
+      const ver = await parseJsonSafe(verRes);
       if (!ver.ok) throw new Error(ver.error || 'Passkey doğrulaması başarısız.');
       location.href = ver.redirect || <?= json_encode(Helpers::adminUrl()) ?>;
     } catch (err) {
-      const msg = (err && err.name === 'NotAllowedError')
-        ? 'Passkey doğrulaması iptal edildi veya zaman aşımına uğradı.'
-        : (err && err.message ? err.message : 'Passkey girişi başarısız.');
+      let msg = (err && err.message) ? err.message : 'Passkey girişi başarısız.';
+      if (err && err.name === 'NotAllowedError') {
+        msg = 'Passkey doğrulaması iptal edildi veya bu cihazda eşleşen Passkey bulunamadı.';
+      } else if (err && err.name === 'SecurityError') {
+        msg = 'Passkey yalnızca HTTPS alan adlarında veya localhost üzerinde çalışır.';
+      }
       showErr(msg);
       btn.disabled = false;
       btn.innerHTML = origHtml;
@@ -637,7 +651,7 @@ if (!$activeBlog) $activeBlog = Blog::getPrimaryBlog();
 $activeBlogId = (int)$activeBlog['id'];
 $adminBase = Helpers::blogAdminBase($activeBlog);
 
-$validSections = ['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading'];
+$validSections = ['posts', 'stats', 'activity', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'trash'];
 $initialSection = (string)($_GET['section'] ?? '');
 if (!in_array($initialSection, $validSections, true)) {
     $reqPath = trim((string)parse_url($_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH), '/');
@@ -809,6 +823,11 @@ if (!in_array($initialSection, $validSections, true)) {
             <a href="<?= Helpers::e($adminBase) ?>/reading" class="nav-item <?= $initialSection === 'reading' ? 'active' : '' ?>" data-section="reading">
                 <svg viewBox="0 -960 960 960" width="20" height="20"><path fill="currentColor" d="M240-80q-33 0-56.5-23.5T160-160v-640q0-33 23.5-56.5T240-880h480q33 0 56.5 23.5T800-800v640q0 33-23.5 56.5T720-80H240Zm0-80h480v-640h-80v280l-100-60-100 60v-280H240v640Z"/></svg>
                 <span>Okuma Listesi</span>
+            </a>
+            <a href="<?= Helpers::e($adminBase) ?>/trash" class="nav-item <?= $initialSection === 'trash' ? 'active' : '' ?>" data-section="trash">
+                <svg viewBox="0 -960 960 960" width="20" height="20"><path fill="currentColor" d="M280-120q-33 0-56.5-23.5T200-200v-520h-40v-80h200v-40h240v40h200v80h-40v520q0 33-23.5 56.5T680-120H280Zm400-600H280v520h400v-520ZM360-280h80v-360h-80v360Zm160 0h80v-360h-80v360Z"/></svg>
+                <span>Çöp Kutusu</span>
+                <span class="nav-badge" id="trashCountBadge" style="display:none">0</span>
             </a>
 
             <div class="drawer-divider"></div>

@@ -197,7 +197,7 @@ class Helpers
 
         // 2. Fallback from SCRIPT_NAME
         $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/index.php')), '/');
-        $scriptDir = preg_replace('#(?:/admin(?:/(?:posts|stats|comments|earnings|pages|layout|theme|settings|reading|activity|editor(?:/.*)?|preview|api|logout))?|/install|/documentation|/yayinlar(?:/.*)?|/kategori(?:/.*)?|/search(?:/.*)?|/feeds(?:/.*)?|/subscribe(?:/.*)?|/rss|/feed)$#', '', $scriptDir);
+        $scriptDir = preg_replace('#(?:/admin(?:/(?:posts|stats|comments|earnings|pages|layout|theme|settings|reading|trash|activity|editor(?:/.*)?|preview|api|logout))?|/install|/documentation|/yayinlar(?:/.*)?|/kategori(?:/.*)?|/search(?:/.*)?|/feeds(?:/.*)?|/subscribe(?:/.*)?|/rss|/feed)$#', '', $scriptDir);
         return $scriptDir === '/' ? '' : $scriptDir;
     }
 

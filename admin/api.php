@@ -317,6 +317,9 @@ switch ($action) {
         }
         unset($bl);
         $pendingComments = (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'pending'")->fetchColumn();
+        $trashCount = (int)$pdo->query("SELECT COUNT(*) FROM posts WHERE blog_id = {$blogId} AND status = 'trash'")->fetchColumn()
+            + (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'trash'")->fetchColumn()
+            + (int)$pdo->query("SELECT COUNT(*) FROM media WHERE blog_id = {$blogId} AND deleted_at IS NOT NULL AND deleted_at != ''")->fetchColumn();
         jsonOut([
             'ok' => true,
             'user' => $user,
@@ -330,6 +333,7 @@ switch ($action) {
             'pretty_urls_active' => Helpers::usePrettyUrls($blog),
             'blogs' => $blogs,
             'pending_comments' => $pendingComments,
+            'trash_count' => $trashCount,
             'themes' => array_values(Themes::catalog()),
             'base_path' => Helpers::basePath(),
             'update_status' => $isAdminRole ? Updater::getStatus() : null
@@ -449,8 +453,8 @@ switch ($action) {
         if (in_array($slug, ['yeni', 'yeni-sayfa', 'new', 'new-page', 'page', 'p', 'sayfa', 'post', 'admin', 'assets', 'uploads', 'core', 'data', 'templates', 'install', 'documentation', 'search', 'kategori', 'feeds', 'subscribe', 'rss', 'feed'], true) || preg_match('/^\d{4}$/', $slug)) {
             $slug .= '-1';
         }
-        // Ensure unique slug per blog & type
-        $checkSql = "SELECT id FROM posts WHERE blog_id = ? AND type = ? AND slug = ? AND id != ?";
+        // Ensure unique slug per blog & type (ignoring trashed items)
+        $checkSql = "SELECT id FROM posts WHERE blog_id = ? AND type = ? AND slug = ? AND id != ? AND status != 'trash'";
         $baseSlug = $slug;
         $n = 2;
         while (true) {
@@ -506,9 +510,10 @@ switch ($action) {
         $params = array_merge([$blogId], $ids);
 
         if ($op === 'delete') {
-            $pdo->prepare("DELETE FROM comments WHERE blog_id = ? AND post_id IN ({$in})")->execute($params);
-            $pdo->prepare("DELETE FROM posts WHERE blog_id = ? AND id IN ({$in})")->execute($params);
-            Blog::logActivity($blogId, (int)$user['id'], (string)$user['name'], 'post_delete', count($ids) . ' içerik silindi', 'Toplu işlem');
+            $nowTrash = date('Y-m-d H:i:s');
+            $pdo->prepare("UPDATE posts SET prev_status = CASE WHEN status != 'trash' THEN status ELSE prev_status END, status = 'trash', deleted_at = ?, updated_at = ? WHERE blog_id = ? AND id IN ({$in})")
+                ->execute(array_merge([$nowTrash, $nowTrash, $blogId], $ids));
+            Blog::logActivity($blogId, (int)$user['id'], (string)$user['name'], 'post_trash', count($ids) . ' içerik çöp kutusuna taşındı', 'Çöp Kutusu');
         } elseif ($op === 'publish') {
             $selBefore = $pdo->prepare("SELECT id, status, type FROM posts WHERE blog_id = ? AND id IN ({$in})");
             $selBefore->execute($params);
@@ -577,6 +582,8 @@ switch ($action) {
         if ($status !== 'all') {
             $sql .= "AND c.status = ? ";
             $params[] = $status;
+        } else {
+            $sql .= "AND c.status != 'trash' ";
         }
         $sql .= "ORDER BY c.created_at DESC LIMIT 200";
         $stmt = $pdo->prepare($sql);
@@ -620,7 +627,24 @@ switch ($action) {
         $cid = (int)($_POST['id'] ?? 0);
         $op = (string)($_POST['op'] ?? '');
         if ($op === 'delete') {
-            $pdo->prepare("DELETE FROM comments WHERE id = ? AND blog_id = ?")->execute([$cid, $blogId]);
+            $toTrash = [$cid];
+            $queue = [$cid];
+            while (!empty($queue)) {
+                $pid = array_shift($queue);
+                $chStmt = $pdo->prepare("SELECT id FROM comments WHERE parent_id = ? AND blog_id = ? AND status != 'trash'");
+                $chStmt->execute([$pid, $blogId]);
+                foreach ($chStmt->fetchAll() as $ch) {
+                    $chId = (int)$ch['id'];
+                    if (!in_array($chId, $toTrash, true)) {
+                        $toTrash[] = $chId;
+                        $queue[] = $chId;
+                    }
+                }
+            }
+            $ph = implode(',', array_fill(0, count($toTrash), '?'));
+            $pdo->prepare("UPDATE comments SET prev_status = CASE WHEN status != 'trash' THEN status ELSE prev_status END, status = 'trash', deleted_at = ? WHERE blog_id = ? AND id IN ({$ph})")
+                ->execute(array_merge([date('Y-m-d H:i:s'), $blogId], $toTrash));
+            Blog::logActivity($blogId, (int)$user['id'], (string)$user['name'], 'comment_trash', count($toTrash) . ' yorum çöp kutusuna taşındı', 'Çöp Kutusu');
         } elseif (in_array($op, ['published', 'pending', 'spam'], true)) {
             $pdo->prepare("UPDATE comments SET status = ? WHERE id = ? AND blog_id = ?")->execute([$op, $cid, $blogId]);
         } elseif ($op === 'reply') {
@@ -1065,7 +1089,7 @@ switch ($action) {
             'xml' => $xml,
             'theme_name' => $tplName,
             'use_custom_template' => $useCustom,
-            'inspection' => BloggerTemplateEngine::inspectTemplate($xml),
+            'inspection' => BloggerTemplateEngine::inspectTemplate($xml, true),
         ]);
 
     case 'validate_blogger_template':
@@ -1259,11 +1283,13 @@ switch ($action) {
             saveThemeSnapshot($blog, 'JSON Tema Geri Yükleme');
             $merged = $blog['settings_arr'];
             $merged['use_custom_template'] = 0;
+            $existingCustomCss = (string)($blog['custom_css'] ?? '');
+            $finalCustomCss = trim($existingCustomCss) !== '' ? $existingCustomCss : (string)($data['custom_css'] ?? '');
             $pdo->prepare("UPDATE blogs SET theme_id = ?, theme_config = ?, custom_css = ?, custom_head = ?, custom_footer = ?, settings = ? WHERE id = ?")
                 ->execute([
                     $data['theme_id'],
                     jsonEncodeSafe($data['theme_config'] ?? []),
-                    (string)($data['custom_css'] ?? ''),
+                    $finalCustomCss,
                     (string)($data['custom_head'] ?? ''),
                     (string)($data['custom_footer'] ?? ''),
                     jsonEncodeSafe($merged),
@@ -1285,7 +1311,8 @@ switch ($action) {
         $merged['custom_template_xml'] = $raw;
         $merged['custom_template_name'] = $themeName;
         $merged['use_custom_template'] = 1;
-        $pdo->prepare("UPDATE blogs SET theme_config = ?, custom_css = '', custom_head = '', custom_footer = '', settings = ? WHERE id = ?")
+        // Preserve user's custom_css across theme changes until the user explicitly deletes it
+        $pdo->prepare("UPDATE blogs SET theme_config = ?, custom_head = '', custom_footer = '', settings = ? WHERE id = ?")
             ->execute([
                 jsonEncodeSafe($extracted['theme_config']),
                 jsonEncodeSafe($merged),
@@ -1351,11 +1378,13 @@ switch ($action) {
             $merged['custom_template_xml'] = (string)($target['xml'] ?? '');
             $merged['custom_template_name'] = (string)($target['theme_name'] ?? 'Özel Tema');
         }
+        $existingCustomCss = (string)($blog['custom_css'] ?? '');
+        $finalCustomCss = trim($existingCustomCss) !== '' ? $existingCustomCss : (string)($target['custom_css'] ?? '');
         $pdo->prepare("UPDATE blogs SET theme_id = ?, theme_config = ?, custom_css = ?, custom_head = ?, custom_footer = ?, settings = ? WHERE id = ?")
             ->execute([
                 (string)($target['theme_id'] ?? $blog['theme_id']),
                 jsonEncodeSafe($target['theme_config'] ?? []),
-                (string)($target['custom_css'] ?? ''),
+                $finalCustomCss,
                 (string)($target['custom_head'] ?? ''),
                 (string)($target['custom_footer'] ?? ''),
                 jsonEncodeSafe($merged),
@@ -1462,11 +1491,13 @@ switch ($action) {
         if (!$data || empty($data['theme_id'])) {
             jsonOut(['ok' => false, 'error' => 'Geçersiz tema yedek dosyası.'], 400);
         }
+        $existingCustomCss = (string)($blog['custom_css'] ?? '');
+        $finalCustomCss = trim($existingCustomCss) !== '' ? $existingCustomCss : (string)($data['custom_css'] ?? '');
         $pdo->prepare("UPDATE blogs SET theme_id = ?, theme_config = ?, custom_css = ?, custom_head = ?, custom_footer = ? WHERE id = ?")
             ->execute([
                 $data['theme_id'],
                 json_encode($data['theme_config'] ?? [], JSON_UNESCAPED_UNICODE),
-                (string)($data['custom_css'] ?? ''),
+                $finalCustomCss,
                 (string)($data['custom_head'] ?? ''),
                 (string)($data['custom_footer'] ?? ''),
                 $blogId
@@ -1860,6 +1891,13 @@ switch ($action) {
         ]);
 
     case 'passkey_register_options':
+        $rpId = WebAuthn::currentRpId();
+        if (WebAuthn::isIpAddress($rpId)) {
+            jsonOut(['ok' => false, 'error' => 'Passkey IP adresi üzerinden kaydedilemez. Lütfen alan adı (HTTPS) veya localhost kullanın.'], 400);
+        }
+        if (!function_exists('openssl_verify')) {
+            jsonOut(['ok' => false, 'error' => 'Sunucuda PHP OpenSSL eklentisi etkin değil. Passkey için OpenSSL gerekir.'], 400);
+        }
         $myId = (int)$user['id'];
         $challenge = WebAuthn::generateChallenge(32);
         $_SESSION['webauthn_reg_challenge'] = $challenge;
@@ -1876,7 +1914,7 @@ switch ($action) {
             'challenge' => $challenge,
             'rp' => [
                 'name' => trim((string)($blog['title'] ?: 'Blogger')),
-                'id' => WebAuthn::currentRpId(),
+                'id' => $rpId,
             ],
             'user' => [
                 'id' => WebAuthn::base64UrlEncode('blogger-u-' . $myId),
@@ -1890,6 +1928,7 @@ switch ($action) {
             'excludeCredentials' => $exclude,
             'authenticatorSelection' => [
                 'residentKey' => 'preferred',
+                'requireResidentKey' => false,
                 'userVerification' => 'preferred',
             ],
             'timeout' => 60000,
@@ -2223,38 +2262,34 @@ switch ($action) {
         $mime = $finfo ? finfo_file($finfo, $file['tmp_name']) : ($file['type'] ?: 'application/octet-stream');
         if ($finfo) finfo_close($finfo);
 
-        $subDir = date('Y/m');
-        $targetDir = UPLOAD_DIR . '/' . $subDir;
+        $targetDir = UPLOAD_DIR;
         if (!is_dir($targetDir)) {
             @mkdir($targetDir, 0775, true);
         }
         $customNameRaw = trim((string)($_POST['custom_name'] ?? ''));
-        if ($customNameRaw !== '') {
-            $basePart = $customNameRaw;
-            if ($ext !== '' && preg_match('/\.' . preg_quote($ext, '/') . '$/i', $basePart)) {
-                $basePart = substr($basePart, 0, -(strlen($ext) + 1));
-            }
-            $basePart = trim($basePart);
-            $hasChars = preg_replace('/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ]+/u', '', $basePart) !== '';
-            $slugName = $hasChars ? Helpers::slugify($basePart) : '';
-            if ($slugName === '') {
-                $slugName = 'dosya-' . date('YmdHis');
-            }
-            $safeName = $slugName . '.' . $ext;
-            $n = 2;
-            while (file_exists($targetDir . '/' . $safeName)) {
-                $safeName = $slugName . '-' . $n++ . '.' . $ext;
-            }
-            $displayName = $safeName;
-        } else {
-            $safeName = date('YmdHis') . '-' . bin2hex(random_bytes(5)) . '.' . $ext;
-            $displayName = $file['name'];
+        $rawSourceName = $customNameRaw !== '' ? $customNameRaw : (string)pathinfo((string)$file['name'], PATHINFO_FILENAME);
+        $basePart = $rawSourceName;
+        if ($ext !== '' && preg_match('/\.' . preg_quote($ext, '/') . '$/i', $basePart)) {
+            $basePart = substr($basePart, 0, -(strlen($ext) + 1));
         }
+        $basePart = trim($basePart);
+        $hasChars = preg_replace('/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ]+/u', '', $basePart) !== '';
+        $slugName = $hasChars ? Helpers::slugify($basePart) : '';
+        if ($slugName === '') {
+            $slugName = 'dosya-' . date('YmdHis') . '-' . bin2hex(random_bytes(3));
+        }
+        $safeName = $slugName . '.' . $ext;
+        $n = 2;
+        while (file_exists($targetDir . '/' . $safeName)) {
+            $safeName = $slugName . '-' . $n++ . '.' . $ext;
+        }
+        $displayName = $customNameRaw !== '' ? $safeName : (string)$file['name'];
+
         $destPath = $targetDir . '/' . $safeName;
         if (!move_uploaded_file($file['tmp_name'], $destPath)) {
             jsonOut(['ok' => false, 'error' => 'Dosya kaydedilemedi. uploads/ izinlerini kontrol edin.'], 500);
         }
-        $url = Helpers::basePath() . '/uploads/' . $subDir . '/' . $safeName;
+        $url = Helpers::basePath() . '/uploads/' . $safeName;
         $pdo->prepare("INSERT INTO media (blog_id, user_id, filename, original_name, mime_type, file_size, url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
             ->execute([$blogId, (int)$user['id'], $safeName, $displayName, $mime, (int)$file['size'], $url, date('Y-m-d H:i:s')]);
         $newMediaId = (int)$pdo->lastInsertId();
@@ -2274,7 +2309,7 @@ switch ($action) {
         if ($mid <= 0 || $newNameRaw === '') {
             jsonOut(['ok' => false, 'error' => 'Geçerli bir dosya ve yeni ad girin.'], 400);
         }
-        $mStmt = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? LIMIT 1");
+        $mStmt = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? AND (deleted_at IS NULL OR deleted_at = '') LIMIT 1");
         $mStmt->execute([$mid, $blogId]);
         $row = $mStmt->fetch();
         if (!$row) {
@@ -2348,27 +2383,41 @@ switch ($action) {
 
     case 'delete_media':
         $mid = (int)($_POST['id'] ?? 0);
-        $mStmt = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? LIMIT 1");
+        $mStmt = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? AND (deleted_at IS NULL OR deleted_at = '') LIMIT 1");
         $mStmt->execute([$mid, $blogId]);
         $row = $mStmt->fetch();
         if ($row) {
             $oldUrl = (string)$row['url'];
+            $trashRelName = '';
             $pos = strpos($oldUrl, '/uploads/');
             if ($pos !== false) {
                 $rel = ltrim(substr($oldUrl, $pos + 9), '/');
                 $full = realpath(UPLOAD_DIR . '/' . $rel);
                 $rootUploads = realpath(UPLOAD_DIR);
                 if ($full && $rootUploads && strpos($full, $rootUploads) === 0 && is_file($full)) {
-                    @unlink($full);
+                    $trashDir = UPLOAD_DIR . '/.trash';
+                    if (!is_dir($trashDir)) {
+                        @mkdir($trashDir, 0775, true);
+                    }
+                    if (!is_file($trashDir . '/.htaccess')) {
+                        @file_put_contents($trashDir . '/.htaccess', "Options -Indexes\n<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Deny from all\n</IfModule>\n");
+                    }
+                    $baseSafe = preg_replace('/[^a-zA-Z0-9._-]/', '_', basename($full));
+                    $trashRelName = $mid . '_' . time() . '_' . $baseSafe;
+                    if (!@rename($full, $trashDir . '/' . $trashRelName)) {
+                        $trashRelName = '';
+                    }
                 }
             }
-            $pdo->prepare("DELETE FROM media WHERE id = ? AND blog_id = ?")->execute([$mid, $blogId]);
+            $pdo->prepare("UPDATE media SET deleted_at = ?, trash_path = ? WHERE id = ? AND blog_id = ?")
+                ->execute([date('Y-m-d H:i:s'), $trashRelName, $mid, $blogId]);
+            Blog::logActivity($blogId, (int)$user['id'], (string)$user['name'], 'media_trash', 'Dosya çöp kutusuna taşındı: ' . (string)($row['filename'] ?: $row['original_name']), 'Çöp Kutusu');
         }
         jsonOut(['ok' => true]);
 
     case 'list_media':
         $kind = (string)($_GET['kind'] ?? 'all');
-        $sql = "SELECT * FROM media WHERE blog_id = ?";
+        $sql = "SELECT * FROM media WHERE blog_id = ? AND (deleted_at IS NULL OR deleted_at = '')";
         $params = [$blogId];
         if ($kind === 'video') {
             $sql .= " AND (mime_type LIKE 'video/%' OR filename LIKE '%.mp4' OR filename LIKE '%.webm')";
@@ -2778,6 +2827,413 @@ switch ($action) {
         $forceApply = !empty($_POST['force']);
         $res = Updater::applyUpdate($forceApply);
         jsonOut($res, !empty($res['ok']) ? 200 : 400);
+
+    // ================= TRASH (POSTS, PAGES, MEDIA, COMMENTS) =================
+    case 'list_trash':
+        $tab = (string)($_GET['tab'] ?? 'all');
+        if (!in_array($tab, ['all', 'posts', 'pages', 'media', 'comments'], true)) {
+            $tab = 'all';
+        }
+        $q = trim((string)($_GET['q'] ?? ''));
+        $qLower = mb_strtolower($q, 'UTF-8');
+
+        $cntPosts = (int)$pdo->query("SELECT COUNT(*) FROM posts WHERE blog_id = {$blogId} AND type = 'post' AND status = 'trash'")->fetchColumn();
+        $cntPages = (int)$pdo->query("SELECT COUNT(*) FROM posts WHERE blog_id = {$blogId} AND type = 'page' AND status = 'trash'")->fetchColumn();
+        $cntMedia = (int)$pdo->query("SELECT COUNT(*) FROM media WHERE blog_id = {$blogId} AND deleted_at IS NOT NULL AND deleted_at != ''")->fetchColumn();
+        $cntComments = (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'trash'")->fetchColumn();
+        $counts = [
+            'all' => $cntPosts + $cntPages + $cntMedia + $cntComments,
+            'posts' => $cntPosts,
+            'pages' => $cntPages,
+            'media' => $cntMedia,
+            'comments' => $cntComments,
+        ];
+
+        $items = [];
+        $fmtDel = function (string $dt): string {
+            if ($dt === '') return '';
+            $ts = strtotime($dt);
+            return $ts ? (Helpers::formatDateTr($dt, true) . ' · ' . date('H:i', $ts)) : $dt;
+        };
+
+        if ($tab === 'all' || $tab === 'posts' || $tab === 'pages') {
+            $sqlP = "SELECT p.*, u.name AS author_name FROM posts p LEFT JOIN users u ON u.id = p.author_id WHERE p.blog_id = ? AND p.status = 'trash'";
+            $pParams = [$blogId];
+            if ($tab === 'posts') {
+                $sqlP .= " AND p.type = 'post'";
+            } elseif ($tab === 'pages') {
+                $sqlP .= " AND p.type = 'page'";
+            }
+            $sqlP .= " ORDER BY p.deleted_at DESC, p.id DESC LIMIT 200";
+            $stP = $pdo->prepare($sqlP);
+            $stP->execute($pParams);
+            $stMap = ['published' => 'Yayınlanmış', 'draft' => 'Taslak', 'unlisted' => 'Liste Dışı', 'scheduled' => 'Planlanmış'];
+            foreach ($stP->fetchAll() as $p) {
+                $title = trim((string)($p['title'] ?? '')) ?: 'Başlıksız';
+                $excerpt = trim((string)($p['excerpt'] ?? ''));
+                if ($qLower !== '' && mb_stripos($title . ' ' . $excerpt . ' ' . ($p['labels'] ?? ''), $qLower, 0, 'UTF-8') === false) {
+                    continue;
+                }
+                $delAt = (string)($p['deleted_at'] ?: $p['updated_at'] ?: $p['created_at']);
+                $prevSt = (string)($p['prev_status'] ?? '');
+                $items[] = [
+                    'kind' => ($p['type'] === 'page') ? 'page' : 'post',
+                    'id' => (int)$p['id'],
+                    'title' => $title,
+                    'subtitle' => $excerpt !== '' ? mb_substr($excerpt, 0, 140, 'UTF-8') : (($p['type'] === 'page') ? 'Sayfa' : 'Yayın'),
+                    'meta' => trim(($p['author_name'] ? ($p['author_name'] . ' · ') : '') . ($stMap[$prevSt] ?? 'Taslak')),
+                    'deleted_at' => $delAt,
+                    'deleted_formatted' => $fmtDel($delAt),
+                    'prev_status' => $prevSt,
+                    'thumb' => (string)($p['featured_image'] ?: Helpers::extractFirstImage((string)($p['content'] ?? ''))),
+                    'is_image' => false,
+                ];
+            }
+        }
+
+        if ($tab === 'all' || $tab === 'media') {
+            $stM = $pdo->prepare("SELECT * FROM media WHERE blog_id = ? AND deleted_at IS NOT NULL AND deleted_at != '' ORDER BY deleted_at DESC, id DESC LIMIT 200");
+            $stM->execute([$blogId]);
+            foreach ($stM->fetchAll() as $m) {
+                $fname = (string)($m['filename'] ?: $m['original_name'] ?: ('dosya-' . $m['id']));
+                $orig = (string)($m['original_name'] ?? '');
+                if ($qLower !== '' && mb_stripos($fname . ' ' . $orig . ' ' . ($m['mime_type'] ?? ''), $qLower, 0, 'UTF-8') === false) {
+                    continue;
+                }
+                $delAt = (string)($m['deleted_at'] ?: $m['created_at']);
+                $mime = (string)($m['mime_type'] ?? '');
+                $isImg = (strpos($mime, 'image/') === 0) || (bool)preg_match('/\.(jpg|jpeg|png|gif|webp|svg|ico)$/i', $fname);
+                $items[] = [
+                    'kind' => 'media',
+                    'id' => (int)$m['id'],
+                    'title' => $fname,
+                    'subtitle' => $orig && $orig !== $fname ? $orig : (string)($m['url'] ?? ''),
+                    'meta' => $mime ?: 'Dosya',
+                    'file_size' => (int)($m['file_size'] ?? 0),
+                    'deleted_at' => $delAt,
+                    'deleted_formatted' => $fmtDel($delAt),
+                    'is_image' => $isImg,
+                    'preview_url' => $isImg ? (Helpers::basePath() . '/admin/api.php?action=trash_media_preview&blog_id=' . $blogId . '&id=' . (int)$m['id']) : '',
+                ];
+            }
+        }
+
+        if ($tab === 'all' || $tab === 'comments') {
+            $stC = $pdo->prepare("
+                SELECT c.*, p.title AS post_title
+                FROM comments c
+                LEFT JOIN posts p ON p.id = c.post_id
+                WHERE c.blog_id = ? AND c.status = 'trash'
+                ORDER BY c.deleted_at DESC, c.id DESC LIMIT 200
+            ");
+            $stC->execute([$blogId]);
+            $cmMap = ['published' => 'Yayınlanmış', 'pending' => 'Onay Bekleyen', 'spam' => 'Spam'];
+            foreach ($stC->fetchAll() as $c) {
+                $author = trim((string)($c['author_name'] ?? '')) ?: 'İsimsiz';
+                $content = trim((string)($c['content'] ?? ''));
+                $postTitle = trim((string)($c['post_title'] ?? ''));
+                if ($qLower !== '' && mb_stripos($author . ' ' . $content . ' ' . $postTitle . ' ' . ($c['author_email'] ?? ''), $qLower, 0, 'UTF-8') === false) {
+                    continue;
+                }
+                $delAt = (string)($c['deleted_at'] ?: $c['created_at']);
+                $prevSt = (string)($c['prev_status'] ?? '');
+                $items[] = [
+                    'kind' => 'comment',
+                    'id' => (int)$c['id'],
+                    'title' => $author . ($postTitle !== '' ? (' → ' . $postTitle) : ''),
+                    'subtitle' => mb_substr($content, 0, 180, 'UTF-8'),
+                    'meta' => trim(($c['author_email'] ? ($c['author_email'] . ' · ') : '') . ($cmMap[$prevSt] ?? 'Yayınlanmış')),
+                    'deleted_at' => $delAt,
+                    'deleted_formatted' => $fmtDel($delAt),
+                    'prev_status' => $prevSt,
+                    'is_image' => false,
+                ];
+            }
+        }
+
+        usort($items, function (array $a, array $b): int {
+            return strcmp((string)($b['deleted_at'] ?? ''), (string)($a['deleted_at'] ?? '')) ?: ((int)$b['id'] <=> (int)$a['id']);
+        });
+
+        jsonOut(['ok' => true, 'counts' => $counts, 'items' => $items]);
+
+    case 'trash_media_preview':
+        $mid = (int)($_GET['id'] ?? 0);
+        $mStmt = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? AND deleted_at IS NOT NULL AND deleted_at != '' LIMIT 1");
+        $mStmt->execute([$mid, $blogId]);
+        $row = $mStmt->fetch();
+        if (!$row) {
+            http_response_code(404);
+            exit;
+        }
+        $filePath = '';
+        $trashName = basename((string)($row['trash_path'] ?? ''));
+        if ($trashName !== '') {
+            $cand = realpath(UPLOAD_DIR . '/.trash/' . $trashName);
+            $trashRoot = realpath(UPLOAD_DIR . '/.trash');
+            if ($cand && $trashRoot && strpos($cand, $trashRoot) === 0 && is_file($cand)) {
+                $filePath = $cand;
+            }
+        }
+        if ($filePath === '') {
+            $oldUrl = (string)($row['url'] ?? '');
+            $pos = strpos($oldUrl, '/uploads/');
+            if ($pos !== false) {
+                $rel = ltrim(substr($oldUrl, $pos + 9), '/');
+                $cand = realpath(UPLOAD_DIR . '/' . $rel);
+                $rootUp = realpath(UPLOAD_DIR);
+                if ($cand && $rootUp && strpos($cand, $rootUp) === 0 && is_file($cand)) {
+                    $filePath = $cand;
+                }
+            }
+        }
+        if ($filePath === '' || !is_readable($filePath)) {
+            http_response_code(404);
+            exit;
+        }
+        while (ob_get_level() > 0) {
+            @ob_end_clean();
+        }
+        $mime = (string)($row['mime_type'] ?: 'application/octet-stream');
+        if (strpos($mime, 'image/') !== 0) {
+            $mime = 'application/octet-stream';
+        }
+        header('Content-Type: ' . $mime);
+        header('Cache-Control: private, max-age=300');
+        header('X-Content-Type-Options: nosniff');
+        @readfile($filePath);
+        exit;
+
+    case 'trash_restore':
+        $rawItems = $_POST['items'] ?? [];
+        if (is_string($rawItems)) {
+            $rawItems = json_decode($rawItems, true) ?: [];
+        }
+        if (!is_array($rawItems) || empty($rawItems)) {
+            $singleKind = (string)($_POST['kind'] ?? '');
+            $singleId = (int)($_POST['id'] ?? 0);
+            if ($singleKind !== '' && $singleId > 0) {
+                $rawItems = [['kind' => $singleKind, 'id' => $singleId]];
+            }
+        }
+        if (empty($rawItems)) {
+            jsonOut(['ok' => false, 'error' => 'Geri yüklenecek öğe seçilmedi.'], 400);
+        }
+
+        $restoredCount = 0;
+        $needsRouteSync = false;
+        $nowStr = date('Y-m-d H:i:s');
+
+        foreach ($rawItems as $it) {
+            $kind = (string)($it['kind'] ?? '');
+            $itemId = (int)($it['id'] ?? 0);
+            if ($itemId <= 0) continue;
+
+            if ($kind === 'post' || $kind === 'page') {
+                $st = $pdo->prepare("SELECT id, type, slug, prev_status FROM posts WHERE id = ? AND blog_id = ? AND status = 'trash' LIMIT 1");
+                $st->execute([$itemId, $blogId]);
+                $row = $st->fetch();
+                if (!$row) continue;
+                $targetStatus = in_array((string)$row['prev_status'], ['published', 'draft', 'unlisted', 'scheduled'], true)
+                    ? (string)$row['prev_status']
+                    : 'draft';
+                // Disambiguate slug if another active post/page now uses it
+                $slug = (string)$row['slug'];
+                $baseSlug = $slug ?: 'icerik';
+                $n = 2;
+                while (true) {
+                    $chk = $pdo->prepare("SELECT id FROM posts WHERE blog_id = ? AND type = ? AND slug = ? AND id != ? AND status != 'trash' LIMIT 1");
+                    $chk->execute([$blogId, (string)$row['type'], $slug, $itemId]);
+                    if (!$chk->fetch()) break;
+                    $slug = $baseSlug . '-' . $n++;
+                }
+                $pdo->prepare("UPDATE posts SET status = ?, slug = ?, prev_status = '', deleted_at = '', updated_at = ? WHERE id = ? AND blog_id = ?")
+                    ->execute([$targetStatus, $slug, $nowStr, $itemId, $blogId]);
+                $restoredCount++;
+                $needsRouteSync = true;
+            } elseif ($kind === 'comment') {
+                $st = $pdo->prepare("SELECT id, prev_status FROM comments WHERE id = ? AND blog_id = ? AND status = 'trash' LIMIT 1");
+                $st->execute([$itemId, $blogId]);
+                $row = $st->fetch();
+                if (!$row) continue;
+                $targetStatus = in_array((string)$row['prev_status'], ['published', 'pending', 'spam'], true)
+                    ? (string)$row['prev_status']
+                    : 'published';
+                $pdo->prepare("UPDATE comments SET status = ?, prev_status = '', deleted_at = '' WHERE id = ? AND blog_id = ?")
+                    ->execute([$targetStatus, $itemId, $blogId]);
+                $restoredCount++;
+            } elseif ($kind === 'media') {
+                $st = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? AND deleted_at IS NOT NULL AND deleted_at != '' LIMIT 1");
+                $st->execute([$itemId, $blogId]);
+                $row = $st->fetch();
+                if (!$row) continue;
+                $newUrl = (string)$row['url'];
+                $newFilename = (string)$row['filename'];
+                $trashName = basename((string)($row['trash_path'] ?? ''));
+                if ($trashName !== '') {
+                    $src = realpath(UPLOAD_DIR . '/.trash/' . $trashName);
+                    $trashRoot = realpath(UPLOAD_DIR . '/.trash');
+                    if ($src && $trashRoot && strpos($src, $trashRoot) === 0 && is_file($src)) {
+                        $pos = strpos($newUrl, '/uploads/');
+                        $rel = ($pos !== false) ? ltrim(substr($newUrl, $pos + 9), '/') : $newFilename;
+                        $subDir = dirname($rel);
+                        if ($subDir === '.' || $subDir === '') {
+                            $subDir = '';
+                            $destDir = UPLOAD_DIR;
+                        } else {
+                            $destDir = UPLOAD_DIR . '/' . $subDir;
+                        }
+                        if (!is_dir($destDir)) {
+                            @mkdir($destDir, 0775, true);
+                        }
+                        $ext = strtolower(pathinfo($newFilename, PATHINFO_EXTENSION));
+                        $base = $ext !== '' ? substr($newFilename, 0, -(strlen($ext) + 1)) : $newFilename;
+                        $candidate = $newFilename ?: basename($src);
+                        $n = 2;
+                        while (file_exists($destDir . '/' . $candidate)) {
+                            $candidate = $base . '-' . $n++ . ($ext !== '' ? ('.' . $ext) : '');
+                        }
+                        if (@rename($src, $destDir . '/' . $candidate)) {
+                            $newFilename = $candidate;
+                            $newUrl = ($subDir !== '')
+                                ? (Helpers::basePath() . '/uploads/' . $subDir . '/' . $newFilename)
+                                : (Helpers::basePath() . '/uploads/' . $newFilename);
+                        }
+                    }
+                }
+                $pdo->prepare("UPDATE media SET filename = ?, url = ?, deleted_at = '', trash_path = '' WHERE id = ? AND blog_id = ?")
+                    ->execute([$newFilename, $newUrl, $itemId, $blogId]);
+                $restoredCount++;
+            }
+        }
+
+        if ($needsRouteSync) {
+            @RouteSync::syncBlog($blog);
+        }
+        if ($restoredCount > 0) {
+            Blog::logActivity($blogId, (int)$user['id'], (string)$user['name'], 'trash_restore', $restoredCount . ' öğe çöp kutusundan geri yüklendi', 'Çöp Kutusu');
+        }
+        jsonOut(['ok' => true, 'restored' => $restoredCount]);
+
+    case 'trash_delete_permanent':
+        $rawItems = $_POST['items'] ?? [];
+        if (is_string($rawItems)) {
+            $rawItems = json_decode($rawItems, true) ?: [];
+        }
+        if (!is_array($rawItems) || empty($rawItems)) {
+            $singleKind = (string)($_POST['kind'] ?? '');
+            $singleId = (int)($_POST['id'] ?? 0);
+            if ($singleKind !== '' && $singleId > 0) {
+                $rawItems = [['kind' => $singleKind, 'id' => $singleId]];
+            }
+        }
+        if (empty($rawItems)) {
+            jsonOut(['ok' => false, 'error' => 'Kalıcı silinecek öğe seçilmedi.'], 400);
+        }
+
+        $deletedCount = 0;
+        foreach ($rawItems as $it) {
+            $kind = (string)($it['kind'] ?? '');
+            $itemId = (int)($it['id'] ?? 0);
+            if ($itemId <= 0) continue;
+
+            if ($kind === 'post' || $kind === 'page') {
+                $pdo->prepare("DELETE FROM comments WHERE blog_id = ? AND post_id = ?")->execute([$blogId, $itemId]);
+                $st = $pdo->prepare("DELETE FROM posts WHERE id = ? AND blog_id = ? AND status = 'trash'");
+                $st->execute([$itemId, $blogId]);
+                if ($st->rowCount() > 0) $deletedCount++;
+            } elseif ($kind === 'comment') {
+                $st = $pdo->prepare("DELETE FROM comments WHERE id = ? AND blog_id = ? AND status = 'trash'");
+                $st->execute([$itemId, $blogId]);
+                if ($st->rowCount() > 0) $deletedCount++;
+            } elseif ($kind === 'media') {
+                $mStmt = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? AND deleted_at IS NOT NULL AND deleted_at != '' LIMIT 1");
+                $mStmt->execute([$itemId, $blogId]);
+                $row = $mStmt->fetch();
+                if ($row) {
+                    $trashName = basename((string)($row['trash_path'] ?? ''));
+                    if ($trashName !== '') {
+                        $tFull = realpath(UPLOAD_DIR . '/.trash/' . $trashName);
+                        $tRoot = realpath(UPLOAD_DIR . '/.trash');
+                        if ($tFull && $tRoot && strpos($tFull, $tRoot) === 0 && is_file($tFull)) {
+                            @unlink($tFull);
+                        }
+                    } else {
+                        $oldUrl = (string)($row['url'] ?? '');
+                        $pos = strpos($oldUrl, '/uploads/');
+                        if ($pos !== false) {
+                            $rel = ltrim(substr($oldUrl, $pos + 9), '/');
+                            $full = realpath(UPLOAD_DIR . '/' . $rel);
+                            $rootUploads = realpath(UPLOAD_DIR);
+                            if ($full && $rootUploads && strpos($full, $rootUploads) === 0 && is_file($full)) {
+                                @unlink($full);
+                            }
+                        }
+                    }
+                    $pdo->prepare("DELETE FROM media WHERE id = ? AND blog_id = ?")->execute([$itemId, $blogId]);
+                    $deletedCount++;
+                }
+            }
+        }
+        if ($deletedCount > 0) {
+            Blog::logActivity($blogId, (int)$user['id'], (string)$user['name'], 'trash_purge', $deletedCount . ' öğe çöp kutusundan kalıcı olarak silindi', 'Çöp Kutusu');
+        }
+        jsonOut(['ok' => true, 'deleted' => $deletedCount]);
+
+    case 'trash_empty':
+        $tab = (string)($_POST['tab'] ?? 'all');
+        if (!in_array($tab, ['all', 'posts', 'pages', 'media', 'comments'], true)) {
+            $tab = 'all';
+        }
+        $purged = 0;
+        if ($tab === 'all' || $tab === 'posts' || $tab === 'pages') {
+            $typeSql = ($tab === 'posts') ? " AND type = 'post'" : (($tab === 'pages') ? " AND type = 'page'" : "");
+            $ids = array_map(fn($r) => (int)$r['id'], $pdo->query("SELECT id FROM posts WHERE blog_id = {$blogId} AND status = 'trash'{$typeSql}")->fetchAll());
+            if (!empty($ids)) {
+                $ph = implode(',', array_fill(0, count($ids), '?'));
+                $pdo->prepare("DELETE FROM comments WHERE blog_id = ? AND post_id IN ({$ph})")->execute(array_merge([$blogId], $ids));
+                $st = $pdo->prepare("DELETE FROM posts WHERE blog_id = ? AND id IN ({$ph})");
+                $st->execute(array_merge([$blogId], $ids));
+                $purged += $st->rowCount();
+            }
+        }
+        if ($tab === 'all' || $tab === 'comments') {
+            $st = $pdo->prepare("DELETE FROM comments WHERE blog_id = ? AND status = 'trash'");
+            $st->execute([$blogId]);
+            $purged += $st->rowCount();
+        }
+        if ($tab === 'all' || $tab === 'media') {
+            $stM = $pdo->prepare("SELECT id, url, trash_path FROM media WHERE blog_id = ? AND deleted_at IS NOT NULL AND deleted_at != ''");
+            $stM->execute([$blogId]);
+            $tRoot = realpath(UPLOAD_DIR . '/.trash');
+            $uRoot = realpath(UPLOAD_DIR);
+            foreach ($stM->fetchAll() as $row) {
+                $trashName = basename((string)($row['trash_path'] ?? ''));
+                if ($trashName !== '' && $tRoot) {
+                    $tFull = realpath(UPLOAD_DIR . '/.trash/' . $trashName);
+                    if ($tFull && strpos($tFull, $tRoot) === 0 && is_file($tFull)) {
+                        @unlink($tFull);
+                    }
+                } elseif ($uRoot) {
+                    $oldUrl = (string)($row['url'] ?? '');
+                    $pos = strpos($oldUrl, '/uploads/');
+                    if ($pos !== false) {
+                        $rel = ltrim(substr($oldUrl, $pos + 9), '/');
+                        $full = realpath(UPLOAD_DIR . '/' . $rel);
+                        if ($full && strpos($full, $uRoot) === 0 && is_file($full)) {
+                            @unlink($full);
+                        }
+                    }
+                }
+            }
+            $stDel = $pdo->prepare("DELETE FROM media WHERE blog_id = ? AND deleted_at IS NOT NULL AND deleted_at != ''");
+            $stDel->execute([$blogId]);
+            $purged += $stDel->rowCount();
+        }
+        if ($purged > 0) {
+            Blog::logActivity($blogId, (int)$user['id'], (string)$user['name'], 'trash_empty', 'Çöp kutusu boşaltıldı (' . $purged . ' öğe)', 'Çöp Kutusu');
+        }
+        jsonOut(['ok' => true, 'purged' => $purged]);
 
     default:
         jsonOut(['ok' => false, 'error' => 'Bilinmeyen işlem: ' . $action], 400);

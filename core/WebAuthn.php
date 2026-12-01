@@ -34,17 +34,35 @@ class WebAuthn
         } elseif (strpos($host, ':') !== false) {
             $host = explode(':', $host, 2)[0];
         }
+        $host = rtrim($host, '.');
         return $host ?: 'localhost';
+    }
+
+    public static function isIpAddress(string $host): bool
+    {
+        return filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false;
     }
 
     public static function currentOrigin(): string
     {
-        $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-            || (($_SERVER['SERVER_PORT'] ?? 80) == 443)
-            || strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https';
+        $https = (class_exists('Helpers') && method_exists('Helpers', 'isHttps'))
+            ? Helpers::isHttps()
+            : ((!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+                || (($_SERVER['SERVER_PORT'] ?? 80) == 443)
+                || strtolower((string)($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https');
         $scheme = $https ? 'https' : 'http';
         $host = trim((string)($_SERVER['HTTP_HOST'] ?? 'localhost'));
         return $scheme . '://' . $host;
+    }
+
+    public static function normalizeCredentialId(string $id): string
+    {
+        $id = trim($id);
+        if ($id === '') {
+            return '';
+        }
+        $bin = self::base64UrlDecode($id);
+        return $bin !== '' ? self::base64UrlEncode($bin) : $id;
     }
 
     public static function generateChallenge(int $bytes = 32): string
@@ -62,6 +80,9 @@ class WebAuthn
         string $expectedRpId,
         string $expectedOrigin
     ): array {
+        if (!function_exists('openssl_verify')) {
+            return ['ok' => false, 'error' => 'Sunucuda OpenSSL eklentisi etkin değil. Passkey için OpenSSL gerekir.'];
+        }
         $clientDataRaw = self::base64UrlDecode($clientDataB64Url);
         $clientData = json_decode($clientDataRaw, true);
         if (!is_array($clientData)) {
@@ -194,6 +215,11 @@ class WebAuthn
 
         $signedData = $authData . hash('sha256', $clientDataRaw, true);
         $ok = openssl_verify($signedData, $sig, $publicKeyPem, OPENSSL_ALGO_SHA256);
+        if ($ok !== 1 && strlen($sig) === 64) {
+            // Fallback for rare authenticators emitting raw IEEE P1363 (r||s) ECDSA signatures
+            $derSig = self::derSeq(self::derInt(substr($sig, 0, 32)) . self::derInt(substr($sig, 32, 32)));
+            $ok = openssl_verify($signedData, $derSig, $publicKeyPem, OPENSSL_ALGO_SHA256);
+        }
         if ($ok !== 1) {
             return ['ok' => false, 'error' => 'Passkey kriptografik imzası doğrulanamadı.'];
         }
@@ -212,7 +238,16 @@ class WebAuthn
         if (!is_array($p) || empty($p['host'])) {
             return false;
         }
-        return strtolower($p['host']) === strtolower($expectedRpId);
+        $scheme = strtolower((string)($p['scheme'] ?? ''));
+        $host = strtolower(rtrim((string)$p['host'], '.'));
+        $rp = strtolower(rtrim($expectedRpId, '.'));
+        if ($host !== $rp) {
+            return false;
+        }
+        if ($scheme === 'https') {
+            return true;
+        }
+        return $scheme === 'http' && ($host === 'localhost' || substr($host, -10) === '.localhost');
     }
 
     /**
@@ -228,12 +263,23 @@ class WebAuthn
             $crv = $cose[-1] ?? null;
             $x = $cose[-2] ?? null;
             $y = $cose[-3] ?? null;
-            if ($crv !== 1 || !is_string($x) || !is_string($y) || strlen($x) !== 32 || strlen($y) !== 32) {
+            if ($crv !== 1 || !is_string($x) || !is_string($y) || $x === '' || $y === '') {
                 return ['ok' => false, 'error' => 'Desteklenmeyen EC anahtar parametreleri.'];
             }
+            if (strlen($x) === 33 && $x[0] === "\x00") $x = substr($x, 1);
+            if (strlen($y) === 33 && $y[0] === "\x00") $y = substr($y, 1);
+            if (strlen($x) > 32 || strlen($y) > 32) {
+                return ['ok' => false, 'error' => 'Geçersiz EC koordinat uzunluğu.'];
+            }
+            $x = str_pad($x, 32, "\x00", STR_PAD_LEFT);
+            $y = str_pad($y, 32, "\x00", STR_PAD_LEFT);
             $derHeader = hex2bin('3059301306072a8648ce3d020106082a8648ce3d03010703420004');
             $der = $derHeader . $x . $y;
-            return ['ok' => true, 'alg' => 'ES256', 'pem' => self::derToPem($der)];
+            $pem = self::derToPem($der);
+            if (function_exists('openssl_pkey_get_public') && !@openssl_pkey_get_public($pem)) {
+                return ['ok' => false, 'error' => 'EC açık anahtarı doğrulanamadı.'];
+            }
+            return ['ok' => true, 'alg' => 'ES256', 'pem' => $pem];
         }
 
         // RSA (RS256: kty=3, alg=-257, n=-1, e=-2)
@@ -247,7 +293,11 @@ class WebAuthn
             $algId = hex2bin('300d06092a864886f70d0101010500');
             $bitStr = "\x03" . self::derLen(strlen($rsaPubKey) + 1) . "\x00" . $rsaPubKey;
             $der = self::derSeq($algId . $bitStr);
-            return ['ok' => true, 'alg' => 'RS256', 'pem' => self::derToPem($der)];
+            $pem = self::derToPem($der);
+            if (function_exists('openssl_pkey_get_public') && !@openssl_pkey_get_public($pem)) {
+                return ['ok' => false, 'error' => 'RSA açık anahtarı doğrulanamadı.'];
+            }
+            return ['ok' => true, 'alg' => 'RS256', 'pem' => $pem];
         }
 
         return ['ok' => false, 'error' => 'Desteklenmeyen Passkey algoritması. Yalnızca ES256 ve RS256 desteklenir.'];
@@ -288,7 +338,7 @@ class WebAuthn
     }
 
     /**
-     * Minimal RFC 8949 CBOR decoder supporting major types 0..5 & simple values.
+     * Minimal RFC 8949 CBOR decoder supporting definite & indefinite-length items (major types 0..7).
      */
     public static function cborDecode(string $buf, int &$offset)
     {
@@ -299,6 +349,48 @@ class WebAuthn
         $initial = ord($buf[$offset++]);
         $major = ($initial >> 5) & 0x07;
         $ai = $initial & 0x1F;
+
+        // Handle indefinite-length items (ai === 31, terminated by 0xFF break code)
+        if ($ai === 31) {
+            if ($major === 2 || $major === 3) {
+                $out = '';
+                while ($offset < $len && ord($buf[$offset]) !== 0xFF) {
+                    $chunk = self::cborDecode($buf, $offset);
+                    if (is_string($chunk)) {
+                        $out .= $chunk;
+                    }
+                }
+                if ($offset < $len && ord($buf[$offset]) === 0xFF) {
+                    $offset++;
+                }
+                return $out;
+            }
+            if ($major === 4) {
+                $arr = [];
+                while ($offset < $len && ord($buf[$offset]) !== 0xFF) {
+                    $arr[] = self::cborDecode($buf, $offset);
+                }
+                if ($offset < $len && ord($buf[$offset]) === 0xFF) {
+                    $offset++;
+                }
+                return $arr;
+            }
+            if ($major === 5) {
+                $map = [];
+                while ($offset < $len && ord($buf[$offset]) !== 0xFF) {
+                    $k = self::cborDecode($buf, $offset);
+                    $v = self::cborDecode($buf, $offset);
+                    if (is_int($k) || is_string($k)) {
+                        $map[$k] = $v;
+                    }
+                }
+                if ($offset < $len && ord($buf[$offset]) === 0xFF) {
+                    $offset++;
+                }
+                return $map;
+            }
+            return null;
+        }
 
         $val = self::cborReadUint($buf, $offset, $ai);
         if ($val === null) {
@@ -336,7 +428,7 @@ class WebAuthn
                 return $map;
             case 6: // Semantic tag (unwrap payload)
                 return self::cborDecode($buf, $offset);
-            case 7: // Simple values / booleans
+            case 7: // Simple values / booleans / floats
                 if ($ai === 20) return false;
                 if ($ai === 21) return true;
                 return null;

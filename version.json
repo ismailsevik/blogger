@@ -1,6 +1,6 @@
 {
-  "version": "1.0.2",
-  "build": 2026120101,
+  "version": "1.0.3",
+  "build": 2026120102,
   "released_at": "2026-12-01",
-  "notes": "Kalıcı bağlantı yapılandırması ve .html uzantı desteği, ana domain/subdomain barındırma ayarı, SSL/HTTPS yerel geliştirme ve proxy düzeltmeleri."
+  "notes": "Tema değişiminde özel CSS koruması, hızlı sanallaştırılmış HTML editörü, Passkey iyileştirmeleri, /uploads/dosya-adi URL biçimi, Çöp Kutusu (yayın/sayfa/dosya/yorum) ve editör kaydırma düzeltmesi."
 }
