@@ -81,9 +81,17 @@ class Blog
             'settings_mail'     => 0,
             'settings_seo'      => 0,
             'settings_manage'   => 0,
+            'section_posts'     => 1,
+            'section_stats'     => 1,
+            'section_activity'  => 1,
+            'section_comments'  => 1,
+            'section_earnings'  => 0,
+            'section_pages'     => 1,
             'section_layout'    => 0,
             'section_theme'     => 0,
-            'section_earnings'  => 0,
+            'section_settings'  => 1,
+            'section_reading'   => 1,
+            'section_trash'     => 1,
         ];
     }
 

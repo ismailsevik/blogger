@@ -8,6 +8,7 @@
   let postId = parseInt(body.dataset.postId || '0', 10);
   const blogId = parseInt(body.dataset.blogId || '1', 10);
   const postType = body.dataset.type || 'post';
+  const isAdminRole = (body.dataset.userRole || '') === 'admin';
   let currentStatus = body.dataset.status || 'draft';
   const csrf = body.dataset.csrf || '';
   const basePath = body.dataset.basePath || '';
@@ -93,10 +94,28 @@
     if (b) showEdTip(b, 1600);
   }, { passive: true });
 
+  const ED_BTN_ICONS = {
+    check: '<svg viewBox="0 -960 960 960" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M382-240 154-468l57-57 171 171 367-367 57 57-424 424Z"/></svg>',
+    close: '<svg viewBox="0 -960 960 960" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z"/></svg>'
+  };
+  function enhanceEditorModalIcons(container) {
+    if (!container) return;
+    container.querySelectorAll('button').forEach((btn) => {
+      if (btn.querySelector('svg')) return;
+      const txt = (btn.textContent || '').trim().toLowerCase();
+      if (/^(iptal|vazgeç|kapat|geri)$/.test(txt)) {
+        btn.insertAdjacentHTML('afterbegin', ED_BTN_ICONS.close);
+      } else if (/(kaydet|ekle|uygula|göm|tamam|güncelle|oluştur)/.test(txt)) {
+        btn.insertAdjacentHTML('afterbegin', ED_BTN_ICONS.check);
+      }
+    });
+  }
+
   function openModal(title, bodyHtml, footHtml) {
     modalTitle.textContent = title;
     modalBody.innerHTML = bodyHtml;
     modalFoot.innerHTML = footHtml;
+    enhanceEditorModalIcons(modalFoot);
     modalOverlay.classList.add('open');
   }
   function closeModal() { modalOverlay.classList.remove('open'); }
@@ -278,32 +297,6 @@
     return toStorageHtml(composeEl.innerHTML);
   }
 
-  // Keep Editor Topbar & Toolbar permanently locked to the visible viewport (prevents disappearance on mobile/desktop scroll)
-  function syncEditorViewport() {
-    if (window.scrollY !== 0 || window.scrollX !== 0) {
-      window.scrollTo(0, 0);
-    }
-    const vv = window.visualViewport;
-    if (vv) {
-      document.documentElement.style.setProperty('--ed-vh', Math.round(vv.height) + 'px');
-      body.style.top = (vv.offsetTop > 0 ? Math.round(vv.offsetTop) : 0) + 'px';
-      body.style.height = Math.round(vv.height) + 'px';
-    } else {
-      document.documentElement.style.setProperty('--ed-vh', window.innerHeight + 'px');
-      body.style.top = '0px';
-      body.style.height = window.innerHeight + 'px';
-    }
-  }
-  syncEditorViewport();
-  window.addEventListener('scroll', () => {
-    if (window.scrollY !== 0 || window.scrollX !== 0) window.scrollTo(0, 0);
-  }, { passive: true });
-  window.addEventListener('resize', syncEditorViewport, { passive: true });
-  if (window.visualViewport) {
-    window.visualViewport.addEventListener('resize', syncEditorViewport);
-    window.visualViewport.addEventListener('scroll', syncEditorViewport);
-  }
-
   // Helper: Close all toolbar popovers
   const allPopIds = ['modeMenu', 'fontMenu', 'formatMenu', 'alignMenu', 'listMenu', 'edInsertMenu', 'edColorPop'];
   function closeAllPopovers(exceptId = '') {
@@ -316,14 +309,11 @@
   }
   function positionMenuNearBtn(btn, menu) {
     if (!btn || !menu) return;
-    syncEditorViewport();
-    const vv = window.visualViewport;
-    const vw = vv ? vv.width : window.innerWidth;
-    const vh = vv ? vv.height : window.innerHeight;
-    const vTop = vv ? vv.offsetTop : 0;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
     const r = btn.getBoundingClientRect();
-    const topPos = Math.max(vTop + 8, r.bottom + 6);
-    const availH = Math.max(150, (vTop + vh) - topPos - 10);
+    const topPos = Math.max(8, r.bottom + 6);
+    const availH = Math.max(150, vh - topPos - 10);
     menu.style.maxHeight = availH + 'px';
     menu.style.top = topPos + 'px';
     const menuW = Math.max(menu.offsetWidth || 0, 210);
@@ -341,6 +331,12 @@
     }
   }
   document.addEventListener('click', () => closeAllPopovers());
+  window.addEventListener('scroll', () => {
+    closeAllPopovers();
+    if (typeof selectedEl !== 'undefined' && selectedEl && typeof positionElBar === 'function') {
+      positionElBar(selectedEl);
+    }
+  }, { passive: true });
 
   // Switch Compose <-> HTML via Icon Dropdown
   const modeMenuBtn = document.getElementById('modeMenuBtn');
@@ -1773,6 +1769,10 @@
   }
 
   async function openWidgetPickerModal(existingCard = null) {
+    if (!isAdminRole) {
+      toast('Yazarlar yayınlara widget bileşeni ekleyemez.');
+      return;
+    }
     if (!existingCard) saveSelection();
     const meta = await loadEditorWidgetMeta();
 
@@ -1910,7 +1910,11 @@
 
   const insertWidgetBtn = document.getElementById('insertWidgetBtn');
   if (insertWidgetBtn) {
-    insertWidgetBtn.onclick = () => openWidgetPickerModal(null);
+    if (!isAdminRole) {
+      insertWidgetBtn.style.display = 'none';
+    } else {
+      insertWidgetBtn.onclick = () => openWidgetPickerModal(null);
+    }
   }
 
   // ================= CLICK-TO-EDIT FLOATING INSPECTOR FOR INSERTED ELEMENTS =================
@@ -1927,16 +1931,13 @@
 
   function positionElBar(target) {
     if (!elBar || !target) return;
-    const tb = document.getElementById('edToolbar');
-    const tbBottom = tb ? tb.getBoundingClientRect().bottom : 104;
     const r = target.getBoundingClientRect();
-    const vv = window.visualViewport;
-    const vh = vv ? (vv.offsetTop + vv.height) : window.innerHeight;
-    if (r.bottom < tbBottom || r.top > vh) {
+    const vh = window.innerHeight;
+    if (r.bottom < 0 || r.top > vh) {
       elBar.classList.remove('open');
       return;
     }
-    const minTop = Math.round(tbBottom + 6);
+    const minTop = 10;
     const topPos = (r.top - 42) >= minTop ? (r.top - 42) : Math.min(vh - 48, r.bottom + 8);
     elBar.style.top = Math.max(minTop, topPos) + 'px';
     elBar.style.left = Math.max(10, Math.min(window.innerWidth - 280, r.left)) + 'px';
@@ -1962,6 +1963,7 @@
       { sel: 'hr.more-break', kind: 'more' }
     ];
     for (const c of checks) {
+      if (c.kind === 'widget' && !isAdminRole) continue;
       const hit = el.closest(c.sel);
       if (hit && composeEl.contains(hit)) {
         if (c.kind === 'code' && hit.closest('pre')) continue;

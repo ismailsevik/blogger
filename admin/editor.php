@@ -67,6 +67,10 @@ if ($editorPath !== '') {
     $type = 'page';
 }
 $isPage = ($type === 'page');
+if (!Blog::authorCan($user, $blog, $isPage ? 'section_pages' : 'section_posts')) {
+    header('Location: ' . Helpers::blogAdminBase($blog));
+    exit;
+}
 
 $basePath = Helpers::basePath();
 $adminBase = Helpers::blogAdminBase($blog);
@@ -118,7 +122,7 @@ if ($permHasSlug) {
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff5722'/%3E%3Cpath fill='%23fff' d='M10 8h7a5 5 0 0 1 3.7 8.4A5.5 5.5 0 0 1 17.5 24H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zm3 4v3h3.5a1.5 1.5 0 0 0 0-3H13zm0 6v3h4a1.5 1.5 0 0 0 0-3h-4z'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="<?= Helpers::e($basePath) ?>/assets/css/editor.css?v=<?= BLOGGER_VERSION . '.' . (int)@filemtime(BLOGGER_ROOT . '/assets/css/editor.css') ?>">
 </head>
-<body data-blog-id="<?= $blogId ?>" data-post-id="<?= (int)($post['id'] ?? 0) ?>" data-post-slug="<?= Helpers::e($post['slug'] ?? '') ?>" data-type="<?= Helpers::e($type) ?>" data-status="<?= Helpers::e($post['status'] ?? 'draft') ?>" data-csrf="<?= Helpers::e(Auth::csrfToken()) ?>" data-base-path="<?= Helpers::e($basePath) ?>" data-admin-base="<?= Helpers::e($adminBase) ?>" data-perm-pattern="<?= Helpers::e($rawPermPattern) ?>" data-blog-prefix="<?= Helpers::e($blogPrefixUrl) ?>" data-site-origin="<?= Helpers::e($siteOrigin) ?>" data-blog-origin="<?= Helpers::e($blogOriginUrl) ?>">
+<body data-blog-id="<?= $blogId ?>" data-post-id="<?= (int)($post['id'] ?? 0) ?>" data-post-slug="<?= Helpers::e($post['slug'] ?? '') ?>" data-type="<?= Helpers::e($type) ?>" data-status="<?= Helpers::e($post['status'] ?? 'draft') ?>" data-user-role="<?= Helpers::e($user['role'] ?? 'author') ?>" data-csrf="<?= Helpers::e(Auth::csrfToken()) ?>" data-base-path="<?= Helpers::e($basePath) ?>" data-admin-base="<?= Helpers::e($adminBase) ?>" data-perm-pattern="<?= Helpers::e($rawPermPattern) ?>" data-blog-prefix="<?= Helpers::e($blogPrefixUrl) ?>" data-site-origin="<?= Helpers::e($siteOrigin) ?>" data-blog-origin="<?= Helpers::e($blogOriginUrl) ?>">
 
 <!-- Editor Top Header (Optimized & Compact) -->
 <header class="ed-topbar">
@@ -249,8 +253,10 @@ if ($permHasSlug) {
 
 <!-- Clean "+ Ekle" Component Dropdown Menu -->
 <div class="ed-insert-menu" id="edInsertMenu">
+    <?php if (($user['role'] ?? '') === 'admin'): ?>
     <button type="button" class="ed-im-item" id="insertWidgetBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M666-440 440-666l226-226 226 226-226 226Zm-546-80v-320h320v320H120Zm400 400v-320h320v320H520Zm-400 0v-320h320v320H120Zm80-480h160v-160H200v160Zm467 48 113-113-113-113-113 113 113 113Zm-67 352h160v-160H600v160Zm-400 0h160v-160H200v160Z"/></svg><span>Widget ekle</span></button>
     <div class="ed-im-sep"></div>
+    <?php endif; ?>
     <button type="button" class="ed-im-item" id="insertVideoBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="m380-300 280-180-280-180v360ZM160-160q-33 0-56.5-23.5T80-240v-480q0-33 23.5-56.5T160-800h640q33 0 56.5 23.5T880-720v480q0 33-23.5 56.5T800-160H160Zm0-80h640v-480H160v480Z"/></svg><span>Video ekle</span></button>
     <button type="button" class="ed-im-item" id="insertFileBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M720-330q0 104-73 177T470-80q-104 0-177-73t-73-177v-370q0-75 52.5-127.5T400-880q75 0 127.5 52.5T580-700v350q0 46-32 78t-78 32q-46 0-78-32t-32-78v-370h80v370q0 13 8.5 21.5T470-320q13 0 21.5-8.5T500-350v-350q-1-42-29.5-71T400-800q-42 0-71 29t-29 71v370q-1 71 49 120.5T470-160q70 0 119-49.5T640-330v-390h80v390Z"/></svg><span>Dosya ekle</span></button>
     <button type="button" class="ed-im-item" id="insertEmbedBtn"><svg viewBox="0 -960 960 960" width="18" height="18"><path fill="currentColor" d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-440H200v440Zm80-80h400v-80H280v80Zm0-140h260v-80H280v80Zm0-140h400v-40H280v40Z"/></svg><span>Yazı / URL göm</span></button>

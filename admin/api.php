@@ -378,6 +378,7 @@ switch ($action) {
     // ================= POSTS & PAGES =================
     case 'list_posts':
         $type = ($_GET['type'] ?? 'post') === 'page' ? 'page' : 'post';
+        $requirePerm($type === 'page' ? 'section_pages' : 'section_posts');
         $status = (string)($_GET['status'] ?? 'all');
         $search = (string)($_GET['q'] ?? '');
         $label = trim((string)($_GET['label'] ?? $_GET['category'] ?? ''));
@@ -417,6 +418,7 @@ switch ($action) {
         jsonOut(['ok' => true, 'labels' => Blog::getAllLabels($blogId, false)]);
 
     case 'recent_activity':
+        $requirePerm('section_activity');
         $filter = (string)($_GET['filter'] ?? 'all');
         $limit = max(1, min(100, (int)($_GET['limit'] ?? 50)));
         jsonOut(['ok' => true, 'items' => Blog::getRecentActivity($blogId, $filter, $limit)]);
@@ -424,6 +426,7 @@ switch ($action) {
     case 'save_post':
         $id = (int)($_POST['id'] ?? 0);
         $type = ($_POST['type'] ?? 'post') === 'page' ? 'page' : 'post';
+        $requirePerm($type === 'page' ? 'section_pages' : 'section_posts');
         $title = trim((string)($_POST['title'] ?? ''));
         $content = (string)($_POST['content'] ?? '');
         $labelsRaw = ($type === 'post') ? (string)($_POST['labels'] ?? $_POST['categories'] ?? '') : '';
@@ -445,6 +448,26 @@ switch ($action) {
 
         $cleanSlugInput = preg_replace('/\.html$/i', '', trim($slugInput, " \t\n\r/"));
         $existingPost = $id > 0 ? Blog::getPostById($id) : null;
+        if (!$isAdminRole) {
+            // Authors cannot embed new [widget ...] shortcodes or widget cards into posts/pages
+            $allowedExistingWidgets = [];
+            if ($existingPost && !empty($existingPost['content'])) {
+                if (preg_match_all('/\[widget\b[^\]]*\]/i', (string)$existingPost['content'], $em)) {
+                    foreach ($em[0] as $wTag) {
+                        $allowedExistingWidgets[$wTag] = ($allowedExistingWidgets[$wTag] ?? 0) + 1;
+                    }
+                }
+            }
+            $content = preg_replace_callback('/\[widget\b[^\]]*\]/i', function (array $m) use (&$allowedExistingWidgets): string {
+                $tag = $m[0];
+                if (!empty($allowedExistingWidgets[$tag])) {
+                    $allowedExistingWidgets[$tag]--;
+                    return $tag;
+                }
+                return '';
+            }, $content);
+            $content = preg_replace('/<div\b[^>]*class=["\'][^"\']*\bshb-widget-card\b[^"\']*["\'][^>]*>.*?<\/div>/is', '', $content);
+        }
         if ($customPerm && $cleanSlugInput !== '') {
             $slug = Helpers::slugify($cleanSlugInput);
         } elseif ($title !== '') {
@@ -512,6 +535,13 @@ switch ($action) {
         if (empty($ids)) jsonOut(['ok' => false, 'error' => 'Yayın seçilmedi.'], 400);
         $in = implode(',', array_fill(0, count($ids), '?'));
         $params = array_merge([$blogId], $ids);
+        if (!$isAdminRole) {
+            $tChk = $pdo->prepare("SELECT DISTINCT type FROM posts WHERE blog_id = ? AND id IN ({$in})");
+            $tChk->execute($params);
+            foreach ($tChk->fetchAll() as $tr) {
+                $requirePerm(($tr['type'] ?? 'post') === 'page' ? 'section_pages' : 'section_posts');
+            }
+        }
 
         if ($op === 'delete') {
             $nowTrash = date('Y-m-d H:i:s');
@@ -567,6 +597,7 @@ switch ($action) {
 
     // ================= STATS =================
     case 'stats':
+        $requirePerm('section_stats');
         $range = (string)($_GET['range'] ?? '7d');
         jsonOut(['ok' => true, 'stats' => Blog::getStats($blogId, $range)]);
 
@@ -578,6 +609,7 @@ switch ($action) {
 
     // ================= COMMENTS =================
     case 'list_comments':
+        $requirePerm('section_comments');
         $status = (string)($_GET['status'] ?? 'published');
         $sql = "SELECT c.*, p.title AS post_title, p.slug AS post_slug, p.type AS post_type, p.published_at AS post_pub
                 FROM comments c LEFT JOIN posts p ON p.id = c.post_id
@@ -589,13 +621,14 @@ switch ($action) {
         } else {
             $sql .= "AND c.status != 'trash' ";
         }
-        $sql .= "ORDER BY c.created_at DESC LIMIT 200";
+        $sql .= ($status === 'trash') ? "ORDER BY c.deleted_at DESC, c.id DESC LIMIT 200" : "ORDER BY c.created_at DESC LIMIT 200";
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $rows = $stmt->fetchAll();
         $blockedRules = Blog::getBlockedCommenters($blogId);
         foreach ($rows as &$r) {
-            $r['date_formatted'] = Helpers::formatDateTr($r['created_at'], true) . ' ' . date('H:i', strtotime($r['created_at']));
+            $dtRef = ($r['status'] === 'trash' && !empty($r['deleted_at'])) ? (string)$r['deleted_at'] : (string)$r['created_at'];
+            $r['date_formatted'] = Helpers::formatDateTr($dtRef, true) . ' ' . date('H:i', strtotime($dtRef));
             $r['post_url'] = $r['post_slug'] ? Helpers::postUrl($blog, ['type' => $r['post_type'], 'slug' => $r['post_slug'], 'published_at' => $r['post_pub']]) : '#';
             $isBlk = false;
             if ((int)($r['user_id'] ?? 0) === 0 && !empty($blockedRules)) {
@@ -623,11 +656,13 @@ switch ($action) {
             'published' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'published'")->fetchColumn(),
             'pending' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'pending'")->fetchColumn(),
             'spam' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'spam'")->fetchColumn(),
+            'trash' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'trash'")->fetchColumn(),
             'blocked' => count($blockedRules),
         ];
         jsonOut(['ok' => true, 'comments' => $rows, 'counts' => $counts]);
 
     case 'comment_action':
+        $requirePerm('section_comments');
         $cid = (int)($_POST['id'] ?? 0);
         $op = (string)($_POST['op'] ?? '');
         if ($op === 'delete') {
@@ -676,6 +711,7 @@ switch ($action) {
             'published' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'published'")->fetchColumn(),
             'pending' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'pending'")->fetchColumn(),
             'spam' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'spam'")->fetchColumn(),
+            'trash' => (int)$pdo->query("SELECT COUNT(*) FROM comments WHERE blog_id = {$blogId} AND status = 'trash'")->fetchColumn(),
             'blocked' => count($rows),
         ];
         jsonOut(['ok' => true, 'blocked' => $rows, 'counts' => $counts]);
@@ -748,7 +784,8 @@ switch ($action) {
 
     // ================= LAYOUT / GADGETS =================
     case 'list_editor_widgets':
-        // Read-only widget & helper data for post/page editor (accessible to both Authors and Admins)
+        // Widget embedding inside posts/pages is restricted to Administrators only
+        $requireAdminOnly();
         $gList = array_values(array_filter(Blog::getGadgets($blogId), function ($g) {
             $t = Blog::canonicalWidgetType((string)($g['type'] ?? ''));
             return !in_array($t, ['Header', 'Blog'], true);
@@ -2437,21 +2474,27 @@ switch ($action) {
 
     // ================= READING LIST (RSS READER) =================
     case 'list_reading':
+        $requirePerm('section_reading');
         $stmt = $pdo->prepare("SELECT * FROM reading_list WHERE user_id = ? ORDER BY id DESC");
         $stmt->execute([(int)$user['id']]);
         $subs = $stmt->fetchAll();
         $feedItems = [];
         foreach ($subs as &$s) {
             $items = json_decode($s['cached_items'] ?: '[]', true) ?: [];
+            $s['item_count'] = count($items);
             foreach ($items as $it) {
                 $it['source_title'] = $s['title'];
+                $it['source_id'] = (int)$s['id'];
+                $it['source_url'] = (string)($s['site_url'] ?: $s['feed_url']);
                 $feedItems[] = $it;
             }
         }
+        unset($s);
         usort($feedItems, fn($a, $b) => strcmp($b['date'] ?? '', $a['date'] ?? ''));
-        jsonOut(['ok' => true, 'subscriptions' => $subs, 'items' => array_slice($feedItems, 0, 50)]);
+        jsonOut(['ok' => true, 'subscriptions' => $subs, 'items' => array_slice($feedItems, 0, 60)]);
 
     case 'add_reading':
+        $requirePerm('section_reading');
         $feedUrl = trim((string)($_POST['feed_url'] ?? ''));
         $title = trim((string)($_POST['title'] ?? ''));
         if (!filter_var($feedUrl, FILTER_VALIDATE_URL)) {
@@ -2501,9 +2544,57 @@ switch ($action) {
         jsonOut(['ok' => true]);
 
     case 'delete_reading':
+        $requirePerm('section_reading');
         $rid = (int)($_POST['id'] ?? 0);
         $pdo->prepare("DELETE FROM reading_list WHERE id = ? AND user_id = ?")->execute([$rid, (int)$user['id']]);
         jsonOut(['ok' => true]);
+
+    case 'refresh_reading':
+        $requirePerm('section_reading');
+        $stmt = $pdo->prepare("SELECT * FROM reading_list WHERE user_id = ? ORDER BY id DESC");
+        $stmt->execute([(int)$user['id']]);
+        $subs = $stmt->fetchAll();
+        $refreshed = 0;
+        $ctx = stream_context_create(['http' => ['timeout' => 5, 'user_agent' => 'SelfHostedBlogger/1.0'], 'ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
+        foreach ($subs as $s) {
+            $raw = @file_get_contents((string)$s['feed_url'], false, $ctx);
+            if (!$raw) continue;
+            libxml_use_internal_errors(true);
+            $xml = @simplexml_load_string($raw);
+            if (!$xml) continue;
+            $items = [];
+            if (isset($xml->channel)) {
+                foreach ($xml->channel->item as $it) {
+                    $items[] = [
+                        'title' => (string)$it->title,
+                        'link' => (string)$it->link,
+                        'summary' => function_exists('mb_substr') ? mb_substr(trim(strip_tags((string)$it->description)), 0, 180, 'UTF-8') : substr(trim(strip_tags((string)$it->description)), 0, 180),
+                        'date' => date('Y-m-d H:i', strtotime((string)$it->pubDate ?: 'now'))
+                    ];
+                    if (count($items) >= 10) break;
+                }
+            } elseif (isset($xml->entry)) {
+                foreach ($xml->entry as $it) {
+                    $lk = '';
+                    foreach ($it->link as $l) {
+                        if ((string)$l['rel'] === 'alternate' || $lk === '') $lk = (string)$l['href'];
+                    }
+                    $items[] = [
+                        'title' => (string)$it->title,
+                        'link' => $lk,
+                        'summary' => function_exists('mb_substr') ? mb_substr(trim(strip_tags((string)($it->summary ?: $it->content))), 0, 180, 'UTF-8') : substr(trim(strip_tags((string)($it->summary ?: $it->content))), 0, 180),
+                        'date' => date('Y-m-d H:i', strtotime((string)($it->published ?: $it->updated ?: 'now')))
+                    ];
+                    if (count($items) >= 10) break;
+                }
+            }
+            if (!empty($items)) {
+                $pdo->prepare("UPDATE reading_list SET last_fetched = ?, cached_items = ? WHERE id = ? AND user_id = ?")
+                    ->execute([date('Y-m-d H:i:s'), json_encode($items, JSON_UNESCAPED_UNICODE), (int)$s['id'], (int)$user['id']]);
+                $refreshed++;
+            }
+        }
+        jsonOut(['ok' => true, 'refreshed' => $refreshed]);
 
     // ================= SMTP TEST & FOLLOW BY EMAIL SUBSCRIBERS =================
     case 'test_smtp':
@@ -2834,6 +2925,7 @@ switch ($action) {
 
     // ================= TRASH (POSTS, PAGES, MEDIA, COMMENTS) =================
     case 'list_trash':
+        $requirePerm('section_trash');
         $tab = (string)($_GET['tab'] ?? 'all');
         if (!in_array($tab, ['all', 'posts', 'pages', 'media', 'comments'], true)) {
             $tab = 'all';
@@ -2962,6 +3054,7 @@ switch ($action) {
         jsonOut(['ok' => true, 'counts' => $counts, 'items' => $items]);
 
     case 'trash_media_preview':
+        $requirePerm('section_trash');
         $mid = (int)($_GET['id'] ?? 0);
         $mStmt = $pdo->prepare("SELECT * FROM media WHERE id = ? AND blog_id = ? AND deleted_at IS NOT NULL AND deleted_at != '' LIMIT 1");
         $mStmt->execute([$mid, $blogId]);
@@ -3022,6 +3115,15 @@ switch ($action) {
         }
         if (empty($rawItems)) {
             jsonOut(['ok' => false, 'error' => 'Geri yüklenecek öğe seçilmedi.'], 400);
+        }
+        if (!$isAdminRole && !Blog::authorCan($user, $blog, 'section_trash')) {
+            $kindPermMap = ['post' => 'section_posts', 'page' => 'section_pages', 'comment' => 'section_comments'];
+            foreach ($rawItems as $chkIt) {
+                $rk = (string)($chkIt['kind'] ?? '');
+                if (!isset($kindPermMap[$rk]) || !Blog::authorCan($user, $blog, $kindPermMap[$rk])) {
+                    jsonOut(['ok' => false, 'error' => 'Bu bölüm veya ayar için yetkiniz bulunmuyor.'], 403);
+                }
+            }
         }
 
         $restoredCount = 0;
@@ -3134,6 +3236,15 @@ switch ($action) {
         if (empty($rawItems)) {
             jsonOut(['ok' => false, 'error' => 'Kalıcı silinecek öğe seçilmedi.'], 400);
         }
+        if (!$isAdminRole && !Blog::authorCan($user, $blog, 'section_trash')) {
+            $kindPermMap = ['post' => 'section_posts', 'page' => 'section_pages', 'comment' => 'section_comments'];
+            foreach ($rawItems as $chkIt) {
+                $rk = (string)($chkIt['kind'] ?? '');
+                if (!isset($kindPermMap[$rk]) || !Blog::authorCan($user, $blog, $kindPermMap[$rk])) {
+                    jsonOut(['ok' => false, 'error' => 'Bu bölüm veya ayar için yetkiniz bulunmuyor.'], 403);
+                }
+            }
+        }
 
         $deletedCount = 0;
         foreach ($rawItems as $it) {
@@ -3185,6 +3296,7 @@ switch ($action) {
         jsonOut(['ok' => true, 'deleted' => $deletedCount]);
 
     case 'trash_empty':
+        $requirePerm('section_trash');
         $tab = (string)($_POST['tab'] ?? 'all');
         if (!in_array($tab, ['all', 'posts', 'pages', 'media', 'comments'], true)) {
             $tab = 'all';

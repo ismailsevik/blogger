@@ -14,7 +14,7 @@ if (!headers_sent()) {
     header('Referrer-Policy: strict-origin-when-cross-origin');
 }
 
-define('BLOGGER_VERSION', '1.0.4');
+define('BLOGGER_VERSION', '1.0.5');
 define('GITHUB_UPDATE_REPO', 'ismailsevik/blogger');
 define('GITHUB_UPDATE_BRANCH', 'main');
 define('BLOGGER_ROOT', __DIR__);

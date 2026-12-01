@@ -1,6 +1,6 @@
 {
-  "version": "1.0.4",
-  "build": 2026120103,
+  "version": "1.0.5",
+  "build": 2026120104,
   "released_at": "2026-12-01",
-  "notes": "Orijinal Güvenlik tasarımı, Yayınlar/Sayfalar Tümü filtresinde Çöp Kutusu desteği, ikonlu Çöp Kutusu sekmeleri, hızlı sayfalı HTML editörü, tek satır araç çubuğu ve taşma (overflow) düzeltmeleri."
+  "notes": "Eksik Kaydet/Vazgeç ikonları tamamlandı, editör bileşen çubuğu sticky kaldırıldı, yazar izinleri tüm sol menü elemanlarını kapsayacak şekilde genişletildi, yazarların yayınlara widget eklemesi kısıtlandı, HTML editörde ikonlu Widget/Bölüm atlama menüsü, Son Etkinlik stilinde ikonlu Çöp Kutusu sekme çubuğu, Yorumlar Çöp Kutusu filtresi, yenilenen Okuma Listesi tasarımı ve yerinde Sistem Güncellemesi görünümü."
 }

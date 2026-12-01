@@ -41,17 +41,43 @@
     return !!parseInt(p[perm] || 0, 10);
   };
   const SECTION_PERM_MAP = {
+    posts: 'section_posts',
+    stats: 'section_stats',
+    activity: 'section_activity',
+    comments: 'section_comments',
+    earnings: 'section_earnings',
+    pages: 'section_pages',
     layout: 'section_layout',
     theme: 'section_theme',
-    earnings: 'section_earnings'
+    settings: 'section_settings',
+    reading: 'section_reading',
+    trash: 'section_trash'
   };
   const canAccessSection = (sec) => {
     const req = SECTION_PERM_MAP[sec];
     return req ? canDo(req) : true;
   };
+  const firstAllowedSection = () => {
+    const order = ['posts', 'pages', 'comments', 'stats', 'activity', 'reading', 'trash', 'layout', 'theme', 'earnings', 'settings'];
+    for (const s of order) {
+      if (canAccessSection(s)) return s;
+    }
+    return '';
+  };
   function applyRoleVisibility() {
     const newBlogBtn = document.getElementById('openNewBlogBtn');
     if (newBlogBtn) newBlogBtn.style.display = isAdminUser() ? '' : 'none';
+    const newPostFab = document.getElementById('newPostFab');
+    if (newPostFab) {
+      const canPosts = canDo('section_posts');
+      const canPages = canDo('section_pages');
+      if (!canPosts && !canPages) {
+        newPostFab.style.display = 'none';
+      } else {
+        newPostFab.style.display = '';
+        newPostFab.href = adminBase() + (canPosts ? '/editor/yeni' : '/editor/yeni-sayfa');
+      }
+    }
     document.querySelectorAll('#drawerNav .nav-item[data-section]').forEach((el) => {
       el.style.display = canAccessSection(el.dataset.section) ? '' : 'none';
     });
@@ -272,10 +298,37 @@
     return data;
   }
 
+  function enhanceModalFooterIcons(container, onlyActionBtns = false) {
+    if (!container) return;
+    const sel = onlyActionBtns ? 'button.btn-orange, button.btn-outline' : 'button';
+    container.querySelectorAll(sel).forEach((btn) => {
+      if (btn.querySelector('svg')) return;
+      const txt = (btn.textContent || '').trim().toLowerCase();
+      if (/^(iptal|vazgeç|kapat)$/.test(txt)) {
+        btn.insertAdjacentHTML('afterbegin', msIcon('close', 16));
+      } else if (/^(sıfırla|varsayılana)/.test(txt)) {
+        btn.insertAdjacentHTML('afterbegin', msIcon('undo', 16));
+      } else if (/(kaydet|uygula|oluştur|ekle|güncelle|tamam|başlat|doğrula|onayla)/.test(txt)) {
+        btn.insertAdjacentHTML('afterbegin', msIcon('check', 16));
+      }
+    });
+  }
+
+  if (typeof MutationObserver === 'function') {
+    const modalBtnObs = new MutationObserver(() => {
+      enhanceModalFooterIcons(modalFooter, false);
+      enhanceModalFooterIcons(modalBody, true);
+    });
+    modalBtnObs.observe(modalFooter, { childList: true, subtree: true });
+    modalBtnObs.observe(modalBody, { childList: true, subtree: true });
+  }
+
   function openModal({ title, bodyHtml, footerHtml = '', wide = false }) {
     modalTitle.textContent = title;
     modalBody.innerHTML = bodyHtml;
     modalFooter.innerHTML = footerHtml;
+    enhanceModalFooterIcons(modalFooter, false);
+    enhanceModalFooterIcons(modalBody, true);
     modalDialog.classList.toggle('wide', wide);
     modalOverlay.classList.add('open');
   }
@@ -467,10 +520,15 @@
   // Clean Path Navigation (NO # hashbangs!)
   const VALID_SECTIONS = ['posts', 'activity', 'stats', 'comments', 'earnings', 'pages', 'layout', 'theme', 'settings', 'reading', 'trash'];
   function navigate(sec, pushUrl = true) {
-    if (!VALID_SECTIONS.includes(sec)) sec = 'posts';
+    if (!VALID_SECTIONS.includes(sec)) sec = firstAllowedSection() || 'posts';
     if (state.user && !canAccessSection(sec)) {
       toast('Bu bölüme erişim yetkiniz bulunmuyor.');
-      sec = 'posts';
+      sec = firstAllowedSection();
+      if (!sec) {
+        state.section = '';
+        renderCurrentSection();
+        return;
+      }
     }
     state.section = sec;
     if (pushUrl && window.history && history.pushState) {
@@ -541,14 +599,16 @@
       applyRoleVisibility();
       renderUpdateNavBadge();
       if (!canAccessSection(state.section)) {
-        state.section = 'posts';
+        state.section = firstAllowedSection();
       }
 
       document.title = 'Blogger: ' + state.blog.title;
       document.getElementById('currentBlogTitle').textContent = state.blog.title;
       document.getElementById('viewBlogLink').href = state.blogUrl;
       document.getElementById('accViewBlog').href = state.blogUrl;
-      document.getElementById('newPostFab').href = adminBase() + '/editor/yeni';
+      const fabEl = document.getElementById('newPostFab');
+      if (fabEl && canDo('section_posts')) fabEl.href = adminBase() + '/editor/yeni';
+      else if (fabEl && canDo('section_pages')) fabEl.href = adminBase() + '/editor/yeni-sayfa';
 
       const badge = document.getElementById('pendingCommentsBadge');
       if (data.pending_comments > 0) {
@@ -648,6 +708,14 @@
   }
 
   function renderCurrentSection() {
+    if (state.user && (!state.section || !canAccessSection(state.section))) {
+      ws.innerHTML = `<div class="card card-pad" style="text-align:center;color:var(--muted);padding:48px 20px;">
+        <div style="opacity:.45;margin-bottom:8px;">${msIcon('shield', 38)}</div>
+        <div style="font-size:15px;font-weight:500;color:var(--text);margin-bottom:4px;">Erişim Yetkisi Bulunmuyor</div>
+        <div style="font-size:13px;">Bu hesap için açılmış bir yönetim menüsü bulunmuyor. Yetki almak için blog yöneticisine başvurun.</div>
+      </div>`;
+      return;
+    }
     switch (state.section) {
       case 'posts': return renderPostsSection('post');
       case 'pages': return renderPostsSection('page');
@@ -1416,13 +1484,14 @@
       const data = isBlockedView
         ? await apiGet('list_blocked_commenters')
         : await apiGet('list_comments', { status: state.commentFilter });
-      const c = data.counts || { published: 0, pending: 0, spam: 0, blocked: 0 };
+      const c = data.counts || { published: 0, pending: 0, spam: 0, trash: 0, blocked: 0 };
       const totalComments = (c.published || 0) + (c.pending || 0) + (c.spam || 0);
       const filterNames = {
         published: `Yayınlananlar · ${c.published || 0}`,
         pending: `Denetim · ${c.pending || 0}`,
         spam: `Spam · ${c.spam || 0}`,
         all: `Tümü · ${totalComments}`,
+        trash: `Çöp Kutusu · ${c.trash || 0}`,
         blocked: `Yayınlananlar · ${c.published || 0}`
       };
       const activeFilterText = filterNames[state.commentFilter] || filterNames.published;
@@ -1458,6 +1527,9 @@
           </button>
           <button type="button" class="filter-menu-item ${state.commentFilter === 'all' ? 'active' : ''}" data-cfilter="all">
             <span class="filter-menu-item-l">${msIcon('comment', 16)} Tümü</span><small>${totalComments}</small>
+          </button>
+          <button type="button" class="filter-menu-item ${state.commentFilter === 'trash' ? 'active' : ''}" data-cfilter="trash">
+            <span class="filter-menu-item-l">${msIcon('delete', 16)} Çöp Kutusu</span><small>${c.trash || 0}</small>
           </button>
           ${canManageBlocks ? `
           <button type="button" class="filter-menu-item ${state.commentFilter === 'blocked' ? 'active' : ''}" data-cfilter="blocked">
@@ -1495,9 +1567,10 @@
         ws.innerHTML = `
           ${toolbarHtml}
           <div>
-            ${data.comments.length === 0 ? `<div class="card card-pad" style="text-align:center;color:var(--muted);padding:36px;">Bu kategoride yorum bulunmuyor.</div>`
+            ${data.comments.length === 0 ? `<div class="card card-pad" style="text-align:center;color:var(--muted);padding:36px;">${state.commentFilter === 'trash' ? 'Çöp kutusunda yorum bulunmuyor.' : 'Bu kategoride yorum bulunmuyor.'}</div>`
             : data.comments.map((cm) => {
               const isStaff = parseInt(cm.user_id || 0, 10) > 0;
+              const isTrash = cm.status === 'trash';
               const subBits = [];
               if (cm.author_email) subBits.push(esc(cm.author_email));
               if (cm.ip_address) subBits.push('IP: ' + esc(cm.ip_address));
@@ -1507,19 +1580,25 @@
                 <div class="comment-content-col">
                   <div class="comment-head">
                     <strong>${esc(cm.author_name)}</strong>
+                    ${isTrash ? `<span class="status-trash">Çöp Kutusu</span>` : ''}
                     ${cm.is_blocked ? `<span class="badge-blocked">Engelli</span>` : ''}
-                    <span>• ${esc(cm.date_formatted)} •</span>
+                    <span>• ${isTrash ? 'Silinme: ' : ''}${esc(cm.date_formatted)} •</span>
                     <a href="${esc(cm.post_url)}" target="_blank">${esc(cm.post_title || 'Yayın')}</a>
                   </div>
                   ${subBits.length ? `<div class="comment-submeta">${subBits.join(' · ')}</div>` : ''}
                   <div class="comment-text">${esc(cm.content)}</div>
                 </div>
                 <div class="comment-ops">
-                  ${cm.status !== 'published' ? `<button class="icon-btn sm" data-cop="published" data-cid="${cm.id}" title="Onayla">${msIcon('check', 18)}</button>` : ''}
-                  <button class="icon-btn sm" data-cop="reply" data-cid="${cm.id}" title="Yanıtla">${msIcon('reply', 18)}</button>
-                  ${cm.status !== 'spam' ? `<button class="icon-btn sm" data-cop="spam" data-cid="${cm.id}" title="Spam">${msIcon('report', 18)}</button>` : ''}
-                  ${(canManageBlocks && !isStaff) ? `<button class="icon-btn sm danger" data-cop="block" data-cid="${cm.id}" title="Yorumcuyu engelle">${msIcon('block', 18)}</button>` : ''}
-                  <button class="icon-btn sm" data-cop="delete" data-cid="${cm.id}" title="Sil">${msIcon('delete', 18)}</button>
+                  ${isTrash ? `
+                    <button class="icon-btn sm" data-cop="restore" data-cid="${cm.id}" title="Geri yükle">${msIcon('restore_from_trash', 18)}</button>
+                    <button class="icon-btn sm danger" data-cop="purge" data-cid="${cm.id}" title="Kalıcı olarak sil">${msIcon('delete', 18)}</button>
+                  ` : `
+                    ${cm.status !== 'published' ? `<button class="icon-btn sm" data-cop="published" data-cid="${cm.id}" title="Onayla">${msIcon('check', 18)}</button>` : ''}
+                    <button class="icon-btn sm" data-cop="reply" data-cid="${cm.id}" title="Yanıtla">${msIcon('reply', 18)}</button>
+                    ${cm.status !== 'spam' ? `<button class="icon-btn sm" data-cop="spam" data-cid="${cm.id}" title="Spam">${msIcon('report', 18)}</button>` : ''}
+                    ${(canManageBlocks && !isStaff) ? `<button class="icon-btn sm danger" data-cop="block" data-cid="${cm.id}" title="Yorumcuyu engelle">${msIcon('block', 18)}</button>` : ''}
+                    <button class="icon-btn sm" data-cop="delete" data-cid="${cm.id}" title="Çöp kutusuna taşı">${msIcon('delete', 18)}</button>
+                  `}
                 </div>
               </div>
             `;
@@ -1581,6 +1660,25 @@
             if (op === 'block') {
               const targetCm = (data.comments || []).find((x) => parseInt(x.id, 10) === cid);
               if (targetCm) openBlockCommenterModal(targetCm);
+              return;
+            }
+            if (op === 'restore') {
+              try {
+                await apiPost('trash_restore', { kind: 'comment', id: cid });
+                updateTrashBadge(Math.max(0, (state.trashCount || 0) - 1));
+                toast('Yorum geri yüklendi.');
+                renderCommentsSection();
+              } catch (err) { toast(err.message); }
+              return;
+            }
+            if (op === 'purge') {
+              if (!confirm('Bu yorum kalıcı olarak silinsin mi? Bu işlem geri alınamaz.')) return;
+              try {
+                await apiPost('trash_delete_permanent', { kind: 'comment', id: cid });
+                updateTrashBadge(Math.max(0, (state.trashCount || 0) - 1));
+                toast('Yorum kalıcı olarak silindi.');
+                renderCommentsSection();
+              } catch (err) { toast(err.message); }
               return;
             }
             if (op === 'reply') {
@@ -3946,7 +4044,7 @@
             <div class="field"><label>&lt;/body&gt; Öncesi Ek Kod — Analytics, JS</label><textarea id="tcFooter" class="code-textarea" style="min-height:85px;">${esc(vd.custom_footer || '')}</textarea></div>
           </div>
         `;
-        modalFooter.innerHTML = `<button type="button" class="btn-outline" id="tcCancel">İptal</button><button type="button" class="btn-orange" id="tcSave">${msIcon('check', 16)} Temaya Uygula</button>`;
+        modalFooter.innerHTML = `<button type="button" class="btn-outline" id="tcCancel">${msIcon('close', 16)} İptal</button><button type="button" class="btn-orange" id="tcSave">${msIcon('check', 16)} Temaya Uygula</button>`;
         const clrXmlCssBtn = document.getElementById('tcClearCssBtn');
         if (clrXmlCssBtn) {
           clrXmlCssBtn.onclick = () => {
@@ -4111,7 +4209,7 @@
         <div class="field"><label>&lt;head&gt; İçi Ek Kod</label><textarea id="tcHead" class="code-textarea" style="min-height:70px;">${esc(vd.custom_head || '')}</textarea></div>
         <div class="field"><label>&lt;/body&gt; Öncesi Ek Kod</label><textarea id="tcFooter" class="code-textarea" style="min-height:70px;">${esc(vd.custom_footer || '')}</textarea></div>
       `;
-      modalFooter.innerHTML = `<button type="button" class="btn-outline" id="tcCancel">İptal</button><button type="button" class="btn-orange" id="tcSave">${msIcon('check', 16)} Bloga Uygula</button>`;
+      modalFooter.innerHTML = `<button type="button" class="btn-outline" id="tcCancel">${msIcon('close', 16)} İptal</button><button type="button" class="btn-orange" id="tcSave">${msIcon('check', 16)} Bloga Uygula</button>`;
       const clrBuiltInCssBtn = document.getElementById('tcClearCssBtn');
       if (clrBuiltInCssBtn) {
         clrBuiltInCssBtn.onclick = () => {
@@ -4166,16 +4264,30 @@
       const rawXml = tplData.xml != null ? String(tplData.xml) : '';
       let insp = tplData.inspection || {};
 
-      const buildJumpOptions = (inf) => {
-        const opts = ['<option value="">Widget / Bölüme Atla...</option>'];
-        if (inf.skin_line > 0) opts.push(`<option value="${inf.skin_line}">&lt;b:skin&gt; CSS · Satır ${inf.skin_line}</option>`);
-        (inf.widgets || []).forEach((w) => {
-          opts.push(`<option value="${w.line}">${esc(w.id)} · ${esc(w.type)} · Satır ${w.line}</option>`);
-        });
-        (inf.sections || []).forEach((sec) => {
-          opts.push(`<option value="${sec.line}">Bölüm: ${esc(sec.id)} · Satır ${sec.line}</option>`);
-        });
-        return opts.join('');
+      const buildJumpMenuHtml = (inf) => {
+        const parts = [];
+        if (inf.skin_line > 0) {
+          parts.push(`<div class="filter-menu-head">Stil</div>`);
+          parts.push(`<button type="button" class="filter-menu-item" data-jump-line="${inf.skin_line}"><span class="filter-menu-item-l">${msIcon('palette', 15)} &lt;b:skin&gt; CSS</span><small>Satır ${inf.skin_line}</small></button>`);
+        }
+        const widgets = inf.widgets || [];
+        if (widgets.length) {
+          parts.push(`<div class="filter-menu-head">Widget'lar · ${widgets.length}</div>`);
+          widgets.forEach((w) => {
+            parts.push(`<button type="button" class="filter-menu-item" data-jump-line="${w.line}"><span class="filter-menu-item-l">${msIcon('widgets', 15)} ${esc(w.id)}</span><small>${esc(w.type)} · ${w.line}</small></button>`);
+          });
+        }
+        const sections = inf.sections || [];
+        if (sections.length) {
+          parts.push(`<div class="filter-menu-head">Bölümler · ${sections.length}</div>`);
+          sections.forEach((sec) => {
+            parts.push(`<button type="button" class="filter-menu-item" data-jump-line="${sec.line}"><span class="filter-menu-item-l">${msIcon('article', 15)} ${esc(sec.id)}</span><small>Satır ${sec.line}</small></button>`);
+          });
+        }
+        if (!parts.length) {
+          parts.push(`<div style="padding:12px;font-size:12px;color:var(--muted);text-align:center;">Widget veya bölüm bulunamadı.</div>`);
+        }
+        return parts.join('');
       };
 
       ws.innerHTML = `
@@ -4188,7 +4300,7 @@
               <span class="html-ed-status ${insp.xml_valid !== false ? 'ok' : 'warn'}" id="ehXmlStatus">${insp.xml_valid !== false ? 'XML Geçerli' : (insp.xml_warnings || []).length + ' Uyarı'}</span>
             </div>
             <div class="html-ed-right">
-              <select id="ehJumpSelect" class="html-ed-select" title="Widget veya bölüme atla">${buildJumpOptions(insp)}</select>
+              <button type="button" class="icon-btn sm html-ed-jump-btn" id="ehJumpBtn" title="Widget / Bölüme atla" aria-label="Widget veya bölüme atla">${msIcon('widgets', 18)}</button>
               <button type="button" class="icon-btn sm" id="ehToggleReplaceBtn" title="Bul ve Değiştir">${msIcon('search', 18)}</button>
               <button type="button" class="icon-btn sm" id="ehValidateBtn" title="XML Yapısını Doğrula">${msIcon('checklist', 18)}</button>
               <button type="button" class="icon-btn sm" id="ehHistoryBtn" title="Sürüm Geçmişi">${msIcon('history', 18)}</button>
@@ -4197,6 +4309,7 @@
               <button type="button" class="btn-orange btn-sm" id="ehSaveBtn">${msIcon('check', 15)} <span>Kaydet</span></button>
             </div>
           </div>
+          <div class="filter-menu-pop html-ed-jump-menu" id="ehJumpMenu">${buildJumpMenuHtml(insp)}</div>
           <div class="html-ed-replace-bar" id="ehReplaceBar">
             <input type="search" id="ehFindInput" class="html-ed-search" placeholder="Kodda ara · Enter">
             <input type="text" id="ehReplaceInput" class="html-ed-search" placeholder="Bununla değiştir">
@@ -4224,7 +4337,8 @@
       const area = document.getElementById('ehXmlCode');
       const metaEl = document.getElementById('ehMeta');
       const statusEl = document.getElementById('ehXmlStatus');
-      const jumpSel = document.getElementById('ehJumpSelect');
+      const jumpBtn = document.getElementById('ehJumpBtn');
+      const jumpMenu = document.getElementById('ehJumpMenu');
       const replaceBar = document.getElementById('ehReplaceBar');
       const saveBtn = document.getElementById('ehSaveBtn');
       const prevBtn = document.getElementById('ehPrevPageBtn');
@@ -4346,10 +4460,32 @@
         area.scrollTop = Math.max(0, Math.round(area.scrollHeight * ratio - area.clientHeight * 0.25));
       };
 
-      jumpSel.onchange = () => {
-        if (jumpSel.value) jumpToLine(jumpSel.value);
-        jumpSel.value = '';
+      const closeJumpMenu = () => jumpMenu.classList.remove('open');
+      const bindJumpMenuItems = () => {
+        jumpMenu.querySelectorAll('[data-jump-line]').forEach((b) => {
+          b.onclick = () => {
+            const ln = parseInt(b.dataset.jumpLine, 10);
+            closeJumpMenu();
+            if (ln > 0) jumpToLine(ln);
+          };
+        });
       };
+      bindJumpMenuItems();
+      if (jumpBtn && jumpMenu) {
+        jumpBtn.onclick = (e) => {
+          e.stopPropagation();
+          const willOpen = !jumpMenu.classList.contains('open');
+          closeJumpMenu();
+          if (willOpen) {
+            const r = jumpBtn.getBoundingClientRect();
+            const menuW = Math.min(280, window.innerWidth - 24);
+            jumpMenu.style.top = (r.bottom + 6) + 'px';
+            jumpMenu.style.left = Math.min(window.innerWidth - menuW - 12, Math.max(12, r.left)) + 'px';
+            jumpMenu.classList.add('open');
+            setTimeout(() => document.addEventListener('click', closeJumpMenu, { once: true }), 0);
+          }
+        };
+      }
 
       prevBtn.onclick = () => {
         commitWindow();
@@ -4476,7 +4612,8 @@
         try {
           const res = await apiPost('validate_blogger_template', { xml: getFullXml() });
           insp = res.inspection || {};
-          jumpSel.innerHTML = buildJumpOptions(insp);
+          jumpMenu.innerHTML = buildJumpMenuHtml(insp);
+          bindJumpMenuItems();
           if (insp.xml_valid) {
             statusEl.className = 'html-ed-status ok';
             statusEl.textContent = 'XML Geçerli';
@@ -4508,7 +4645,8 @@
           state.blog = res.blog;
           dirty = false;
           insp = res.inspection || insp;
-          jumpSel.innerHTML = buildJumpOptions(insp);
+          jumpMenu.innerHTML = buildJumpMenuHtml(insp);
+          bindJumpMenuItems();
           statusEl.className = 'html-ed-status ' + (insp.xml_valid !== false ? 'ok' : 'warn');
           statusEl.textContent = insp.xml_valid !== false ? 'XML Geçerli' : `${(insp.xml_warnings || []).length} Uyarı`;
           updateMeta();
@@ -4912,11 +5050,7 @@
         </div>
       </div>`;
 
-      if (hasUpd) {
-        groupsHtml.unshift(updateGroupHtml);
-      } else {
-        groupsHtml.push(updateGroupHtml);
-      }
+      groupsHtml.push(updateGroupHtml);
     }
 
     ws.innerHTML = `
@@ -5072,6 +5206,8 @@
             ? `Yeni güncelleme bulundu: v${res.last_result.latest_version}`
             : `Sisteminiz güncel (v${res.current_version}).`);
           renderSettingsSection();
+          const updGrp = document.getElementById('settingsUpdateGroup');
+          if (updGrp) updGrp.scrollIntoView({ behavior: 'smooth', block: 'center' });
         } catch (err) {
           chkUpdBtn.disabled = false;
           chkUpdBtn.innerHTML = origHtml;
@@ -6062,31 +6198,50 @@
 
   function openAuthorPermissionsModal() {
     const perms = state.authorPermissions || {};
-    const rows = [
+    const menuRows = [
+      { key: 'section_posts', label: 'Yayınlar', desc: 'Blog yayınlarını görüntüleme, ekleme ve düzenleme' },
+      { key: 'section_stats', label: 'İstatistikler', desc: 'Görüntüleme grafikleri ve trafik raporları' },
+      { key: 'section_activity', label: 'Son Etkinlik', desc: 'Blog üzerindeki son etkinlik akışı' },
+      { key: 'section_comments', label: 'Yorumlar', desc: 'Yorumları görüntüleme, yanıtlama ve onaylama' },
+      { key: 'section_earnings', label: 'Kazançlar', desc: 'Ödeme yöntemleri, işlemler ve reklam kodları' },
+      { key: 'section_pages', label: 'Sayfalar', desc: 'Statik sayfaları oluşturma ve yönetme' },
+      { key: 'section_layout', label: 'Yerleşim', desc: 'Gadget ekleme, düzenleme ve silme' },
+      { key: 'section_theme', label: 'Tema', desc: 'Tema değiştirme, XML düzenleyici ve renk paletleri' },
+      { key: 'section_settings', label: 'Ayarlar', desc: 'Sol menüde Ayarlar sekmesini görüntüleme' },
+      { key: 'section_reading', label: 'Okuma Listesi', desc: 'RSS/Atom blog takibi ve okuma listesi' },
+      { key: 'section_trash', label: 'Çöp Kutusu', desc: 'Silinen öğeleri geri yükleme veya kalıcı silme' }
+    ];
+    const settingsRows = [
       { key: 'settings_basic', label: 'Ayarlar → Temel', desc: 'Blog bilgileri, site simgesi, sayfa başına yayın sayısı ve Lightbox' },
-      { key: 'settings_comments', label: 'Ayarlar → Yorumlar', desc: 'Yorum izinleri, denetim ve form mesajı' },
+      { key: 'settings_comments', label: 'Ayarlar → Yorumlar', desc: 'Yorum izinleri, denetim ve yorumcu engelleme' },
       { key: 'settings_security', label: 'Ayarlar → Gizlilik ve Güvenlik', desc: 'Yakında modu, korunan sistem dosyaları ve okuyucu erişimi' },
       { key: 'settings_urls', label: 'Ayarlar → Yayınlama, URL ve RSS', desc: 'Kalıcı bağlantılar, URL köprüleri ve RSS beslemesi' },
       { key: 'settings_mail', label: 'Ayarlar → E-posta ve Abonelik', desc: 'SMTP bilgileri, aboneler, iletişim gelen kutusu ve mail kayıtları' },
       { key: 'settings_seo', label: 'Ayarlar → SEO ve Bot Koruması', desc: 'Meta açıklama, 404, yönlendirmeler, robots.txt, llms.txt ve AI koruma' },
-      { key: 'settings_manage', label: 'Ayarlar → Blogu Yönet', desc: 'İçerik içe aktarma ve yedek indirme' },
-      { key: 'section_layout', label: 'Sol Menü → Yerleşim', desc: 'Gadget ekleme, düzenleme ve silme' },
-      { key: 'section_theme', label: 'Sol Menü → Tema', desc: 'Tema değiştirme, XML düzenleyici ve renk paletleri' },
-      { key: 'section_earnings', label: 'Sol Menü → Kazançlar', desc: 'AdSense ve reklam kodları' }
+      { key: 'settings_manage', label: 'Ayarlar → Blogu Yönet', desc: 'İçerik içe aktarma ve yedek indirme' }
     ];
-    openModal({
-      title: 'Yazar İzinleri · Ayarlar ve Bölümler',
-      wide: true,
-      bodyHtml: `
-        <p style="margin-top:0;color:var(--muted);font-size:13px;">Yazar rolündeki kullanıcıların yönetim panelinde görebileceği ve düzenleyebileceği alanları seçin. <strong>Kullanıcı yönetimi</strong>, <strong>yazar davet etme</strong>, <strong>yeni blog oluşturma</strong> ve <strong>blog silme</strong> her zaman yalnızca Yöneticilere açıktır.</p>
-        <div class="field" style="display:flex;flex-direction:column;gap:8px;">
-          ${rows.map((r) => `
+    const renderPermGroup = (title, icoName, list) => `
+      <div style="margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--orange-text);margin-bottom:8px;">
+          ${msIcon(icoName, 16)}<span>${esc(title)}</span>
+        </div>
+        <div class="field" style="display:flex;flex-direction:column;gap:7px;margin-bottom:0;">
+          ${list.map((r) => `
             <label class="choice-row">
               <input type="checkbox" class="ap-chk" value="${r.key}" ${parseInt(perms[r.key] || 0, 10) ? 'checked' : ''}>
               <span><strong>${esc(r.label)}</strong><br><small style="color:var(--muted);">${esc(r.desc)}</small></span>
             </label>
           `).join('')}
         </div>
+      </div>
+    `;
+    openModal({
+      title: 'Yazar İzinleri · Menü ve Ayarlar',
+      wide: true,
+      bodyHtml: `
+        <p style="margin-top:0;color:var(--muted);font-size:13px;">Yazar rolündeki kullanıcıların yönetim panelinde görebileceği ve düzenleyebileceği sol menü elemanlarını ve ayar alt gruplarını seçin. <strong>Kullanıcı yönetimi</strong>, <strong>yazar davet etme</strong>, <strong>yeni blog oluşturma</strong>, <strong>yayınlara widget ekleme</strong> ve <strong>blog silme</strong> her zaman yalnızca Yöneticilere açıktır.</p>
+        ${renderPermGroup('Sol Menü Elemanları', 'widgets', menuRows)}
+        ${renderPermGroup('Ayarlar Alt Bölümleri', 'settings', settingsRows)}
       `,
       footerHtml: `<button class="btn-outline" id="apCancel">İptal</button><button class="btn-orange" id="apSave">İzinleri Kaydet</button>`
     });
@@ -7778,45 +7933,95 @@
     ws.innerHTML = '<div class="loading-state">Okuma listesi yükleniyor...</div>';
     try {
       const data = await apiGet('list_reading');
+      const subs = data.subscriptions || [];
+      const allItems = data.items || [];
+      const activeSourceId = parseInt(state.readingSourceId || 0, 10) || 0;
+      const validSource = subs.some((s) => parseInt(s.id, 10) === activeSourceId);
+      const filterId = validSource ? activeSourceId : 0;
+      state.readingSourceId = filterId;
+      const items = filterId > 0
+        ? allItems.filter((it) => parseInt(it.source_id || 0, 10) === filterId)
+        : allItems;
+      const hostOf = (u) => {
+        try { return new URL(u).hostname.replace(/^www\./, ''); } catch (_) { return ''; }
+      };
+
       ws.innerHTML = `
-        <div class="section-toolbar">
-          <h2 style="margin:0;font-weight:400;">Okuma Listesi</h2>
-          <button class="btn-orange" id="addFeedBtn">${msIcon('rss_feed', 16)} Blog Takip Et</button>
+        <div class="section-toolbar reading-toolbar">
+          <div class="toolbar-left">
+            <h2 style="margin:0;font-weight:500;">Okuma Listesi</h2>
+            ${subs.length > 0 ? `<span class="reading-count-pill">${subs.length} blog · ${allItems.length} yazı</span>` : ''}
+          </div>
+          <div class="toolbar-right">
+            ${subs.length > 0 ? `<button type="button" class="btn-outline btn-sm" id="refreshReadingBtn" title="Beslemeleri yenile">${msIcon('sync', 16)}<span>Yenile</span></button>` : ''}
+            <button type="button" class="btn-orange btn-sm" id="addFeedBtn">${msIcon('rss_feed', 16)}<span>Blog Takip Et</span></button>
+          </div>
         </div>
 
-        ${data.subscriptions.length > 0 ? `
-        <div class="card card-pad">
-          <strong style="display:block;margin-bottom:10px;">Takip Edilen Bloglar</strong>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;">
-            ${data.subscriptions.map((s) => `
-              <span class="chip-label" style="padding:5px 10px;display:inline-flex;align-items:center;gap:6px;">
-                ${esc(s.title)}
-                <button type="button" data-unsub="${s.id}" style="border:0;background:none;cursor:pointer;color:var(--muted);">×</button>
-              </span>
-            `).join('')}
+        ${subs.length > 0 ? `
+        <div class="card reading-sources-card">
+          <div class="reading-sources-head">
+            <span class="reading-sources-title">${msIcon('menu_book', 16)}<span>Takip Edilen Bloglar</span></span>
+          </div>
+          <div class="reading-sources-list">
+            <button type="button" class="reading-source-chip ${filterId === 0 ? 'active' : ''}" data-rsrc="0">
+              <span>Tümü</span>
+              <small>${allItems.length}</small>
+            </button>
+            ${subs.map((s) => {
+              const sid = parseInt(s.id, 10);
+              const isAct = filterId === sid;
+              const siteHref = s.site_url || s.feed_url || '#';
+              const cnt = parseInt(s.item_count || 0, 10);
+              return `
+                <div class="reading-source-chip ${isAct ? 'active' : ''}">
+                  <button type="button" class="reading-source-select" data-rsrc="${sid}" title="${esc(s.title)}">
+                    ${msIcon('rss_feed', 14)}
+                    <span class="reading-source-name">${esc(s.title)}</span>
+                    <small>${cnt}</small>
+                  </button>
+                  <a class="reading-source-ext" href="${esc(siteHref)}" target="_blank" rel="noopener" title="Siteyi aç">${msIcon('open_in_new', 13)}</a>
+                  <button type="button" class="reading-source-del" data-unsub="${sid}" title="Takipten çıkar" aria-label="Takipten çıkar">${msIcon('close', 14)}</button>
+                </div>
+              `;
+            }).join('')}
           </div>
         </div>` : ''}
 
-        <div class="post-list">
-          ${data.items.length === 0 ? `<div class="card card-pad" style="text-align:center;color:var(--muted);padding:44px;">Takip ettiğiniz blogların son yayınları burada görünür.</div>`
-          : data.items.map((it) => `
-            <div class="post-row">
-              <div class="post-main">
-                <a class="post-row-title" href="${esc(it.link)}" target="_blank" rel="noopener">${esc(it.title)}</a>
-                <div class="post-row-sub"><span>${esc(it.source_title)}</span><span>•</span><span>${esc(it.date)}</span></div>
-                ${it.summary ? `<p style="margin:6px 0 0;color:var(--muted);font-size:13px;">${esc(it.summary)}</p>` : ''}
-              </div>
+        <div class="reading-feed-list">
+          ${items.length === 0 ? `
+            <div class="card card-pad reading-empty">
+              <div class="reading-empty-ico">${msIcon('menu_book', 36)}</div>
+              <div class="reading-empty-title">${subs.length === 0 ? 'Henüz takip ettiğiniz bir blog yok' : 'Bu kaynakta henüz yayın bulunmuyor'}</div>
+              <div class="reading-empty-sub">RSS veya Atom adresi ekleyerek sevdiğiniz blogların son yazılarını buradan takip edebilirsiniz.</div>
+              ${subs.length === 0 ? `<button type="button" class="btn-orange btn-sm" id="addFeedEmptyBtn" style="margin-top:12px;">${msIcon('rss_feed', 16)}<span>İlk Blogu Takip Et</span></button>` : ''}
             </div>
-          `).join('')}
+          ` : items.map((it) => {
+            const domain = hostOf(it.link || it.source_url || '');
+            return `
+              <article class="card reading-item-card">
+                <div class="reading-item-meta">
+                  <span class="reading-item-source">${msIcon('rss_feed', 13)}<span>${esc(it.source_title || 'Blog')}</span></span>
+                  ${domain ? `<span class="reading-item-domain">${esc(domain)}</span>` : ''}
+                  ${it.date ? `<span class="reading-item-date">${esc(it.date)}</span>` : ''}
+                </div>
+                <a class="reading-item-title" href="${esc(it.link)}" target="_blank" rel="noopener">
+                  <span>${esc(it.title || 'Başlıksız')}</span>
+                  ${msIcon('open_in_new', 15)}
+                </a>
+                ${it.summary ? `<p class="reading-item-summary">${esc(it.summary)}</p>` : ''}
+              </article>
+            `;
+          }).join('')}
         </div>
       `;
 
-      document.getElementById('addFeedBtn').onclick = () => {
+      const openAddFeedModal = () => {
         openModal({
           title: 'Blog Takip Et',
           bodyHtml: `
             <div class="field"><label>RSS veya Atom Besleme URL'si</label><input type="url" id="rfUrl" placeholder="https://ornekblog.com/feeds/posts/default"></div>
-            <div class="field"><label>Başlık — İsteğe bağlı</label><input type="text" id="rfTitle"></div>
+            <div class="field" style="margin-bottom:0;"><label>Başlık — İsteğe bağlı</label><input type="text" id="rfTitle" placeholder="Otomatik alınır"></div>
           `,
           footerHtml: `<button class="btn-outline" id="rfCancel">İptal</button><button class="btn-orange" id="rfSave">Ekle</button>`
         });
@@ -7833,8 +8038,35 @@
           } catch (err) { toast(err.message); }
         };
       };
+      const addFeedBtn = document.getElementById('addFeedBtn');
+      if (addFeedBtn) addFeedBtn.onclick = openAddFeedModal;
+      const addFeedEmptyBtn = document.getElementById('addFeedEmptyBtn');
+      if (addFeedEmptyBtn) addFeedEmptyBtn.onclick = openAddFeedModal;
+
+      const refBtn = document.getElementById('refreshReadingBtn');
+      if (refBtn) {
+        refBtn.onclick = async () => {
+          refBtn.disabled = true;
+          try {
+            const r = await apiPost('refresh_reading', {});
+            toast(`${r.refreshed || 0} besleme güncellendi.`);
+            renderReadingSection();
+          } catch (err) {
+            refBtn.disabled = false;
+            toast(err.message);
+          }
+        };
+      }
+      ws.querySelectorAll('[data-rsrc]').forEach((b) => {
+        b.onclick = () => {
+          state.readingSourceId = parseInt(b.dataset.rsrc, 10) || 0;
+          renderReadingSection();
+        };
+      });
       ws.querySelectorAll('[data-unsub]').forEach((b) => {
-        b.onclick = async () => {
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          if (!confirm('Bu blogu okuma listenizden çıkarmak istiyor musunuz?')) return;
           await apiPost('delete_reading', { id: parseInt(b.dataset.unsub, 10) });
           toast('Takipten çıkarıldı.');
           renderReadingSection();
@@ -7886,12 +8118,11 @@
           </div>
         </div>
 
-        <div class="tab-bar trash-tabs" style="margin-bottom:12px;">
+        <div class="activity-filter-bar trash-filter-bar">
           ${tabs.map(([k, lbl, ico, cnt]) => `
-            <button type="button" class="tab-btn ${activeTab === k ? 'active' : ''}" data-trash-tab="${k}">
-              ${msIcon(ico, 16)}
-              <span>${esc(lbl)}</span>
-              <span class="trash-tab-cnt">${cnt}</span>
+            <button type="button" class="activity-pill ${activeTab === k ? 'active' : ''}" data-trash-tab="${k}" title="${esc(lbl)} (${cnt})" aria-label="${esc(lbl)} (${cnt})">
+              ${msIcon(ico, 18)}
+              ${cnt > 0 ? `<span class="pill-cnt-badge">${cnt > 99 ? '99+' : cnt}</span>` : ''}
             </button>
           `).join('')}
         </div>
