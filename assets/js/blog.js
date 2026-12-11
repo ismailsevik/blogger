@@ -139,7 +139,6 @@
     const nameEl = fieldsGrid ? fieldsGrid.querySelector('[data-cm-field="name"]') : null;
     const emailEl = fieldsGrid ? fieldsGrid.querySelector('[data-cm-field="email"]') : null;
     const urlEl = fieldsGrid ? fieldsGrid.querySelector('[data-cm-field="url"]') : null;
-    const contactHint = document.getElementById('commentContactHint');
     const anonHint = document.getElementById('commentAnonHint');
     const avBox = document.getElementById('shbCmAvatar');
     const subEditLink = document.getElementById('shbCmSubEditLink');
@@ -152,12 +151,6 @@
         window.location.href = loginUrl || '/admin/';
         return;
       }
-      if (val === 'subscriber_profile') {
-        const opt = methodSel.options[methodSel.selectedIndex];
-        const profUrl = opt && opt.dataset ? opt.dataset.profileUrl : '?subscriber_profile=1';
-        window.location.href = profUrl || '?subscriber_profile=1';
-        return;
-      }
       if (subEditLink) subEditLink.style.display = (val === 'subscriber') ? 'inline-flex' : 'none';
       if (val === 'account') {
         if (fieldsGrid) {
@@ -168,7 +161,6 @@
         if (nameEl) { nameEl.required = false; nameEl.disabled = true; nameEl.style.display = 'none'; }
         if (emailEl) { emailEl.required = false; emailEl.disabled = true; emailEl.style.display = 'none'; }
         if (urlEl) { urlEl.required = false; urlEl.disabled = true; urlEl.style.display = 'none'; }
-        if (contactHint) contactHint.style.display = 'none';
         if (anonHint) anonHint.style.display = 'none';
         if (avBox && avBox.dataset.accountAv) avBox.innerHTML = avBox.dataset.accountAv;
       } else if (val === 'subscriber') {
@@ -186,7 +178,6 @@
         }
         if (emailEl) { emailEl.required = false; emailEl.disabled = true; emailEl.style.display = 'none'; }
         if (urlEl) { urlEl.required = false; urlEl.disabled = true; urlEl.style.display = 'none'; }
-        if (contactHint) contactHint.style.display = 'none';
         if (anonHint) anonHint.style.display = 'none';
         if (avBox && avBox.dataset.subAv) avBox.innerHTML = avBox.dataset.subAv;
       } else if (val === 'anonymous') {
@@ -198,7 +189,6 @@
         if (nameEl) { nameEl.required = false; nameEl.disabled = true; nameEl.style.display = 'none'; }
         if (emailEl) { emailEl.required = false; emailEl.disabled = true; emailEl.style.display = 'none'; }
         if (urlEl) { urlEl.required = false; urlEl.disabled = true; urlEl.style.display = 'none'; }
-        if (contactHint) contactHint.style.display = 'none';
         if (anonHint) anonHint.style.display = 'block';
         if (avBox) avBox.textContent = 'İ';
       } else {
@@ -211,7 +201,6 @@
         if (nameEl) { nameEl.disabled = false; nameEl.required = true; nameEl.style.display = 'block'; }
         if (emailEl) { emailEl.disabled = false; emailEl.required = false; emailEl.style.display = 'block'; }
         if (urlEl) { urlEl.disabled = false; urlEl.required = false; urlEl.style.display = 'block'; }
-        if (contactHint) contactHint.style.display = 'block';
         if (anonHint) anonHint.style.display = 'none';
         if (avBox) avBox.textContent = (nameEl && nameEl.value.trim()) ? nameEl.value.trim()[0].toUpperCase() : 'Y';
       }
@@ -378,11 +367,6 @@
           if (!nmVal) {
             showCmAlert('Lütfen Ad Soyad alanını doldurun.', false);
             if (nmEl) nmEl.focus();
-            return;
-          }
-          if (!emVal && !urVal) {
-            showCmAlert('Lütfen E-posta adresi veya Web sitesi alanlarından en az birini doldurun.', false);
-            if (emEl) emEl.focus();
             return;
           }
           if (emVal && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emVal)) {

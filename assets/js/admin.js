@@ -4585,11 +4585,6 @@
           <div class="setting-info"><div class="setting-label">Site simgesi</div><div class="setting-value">${esc(s.favicon || 'Varsayılan')}</div></div>
           <span class="setting-action">${msIcon('upload', 16)}${msIcon('chevron_right', 18)}</span>
         </div>
-        <div class="setting-row" data-edit-setting="posts_per_page">
-          ${ico('article')}
-          <div class="setting-info"><div class="setting-label">Sayfa başına yayın sayısı</div><div class="setting-value">${esc(s.posts_per_page || 7)}</div></div>
-          <span class="setting-action">${msIcon('chevron_right', 18)}</span>
-        </div>
         <div class="setting-row setting-row-static">
           ${ico('image')}
           <div class="setting-info"><div class="setting-label">Resimleri Lightbox ile aç</div></div>
@@ -4980,14 +4975,13 @@
         const isLong = ['custom_robots', 'custom_404', 'meta_description'].includes(key);
         openModal({
           title: row.querySelector('.setting-label').textContent,
-          bodyHtml: `<div class="field">${isLong ? `<textarea id="setEditVal" rows="5">${esc(cur)}</textarea>` : `<input type="${key === 'posts_per_page' ? 'number' : 'text'}" id="setEditVal" value="${esc(cur)}"${key === 'posts_per_page' ? ' min="1" max="50"' : ''}>`}</div>`,
+          bodyHtml: `<div class="field">${isLong ? `<textarea id="setEditVal" rows="5">${esc(cur)}</textarea>` : `<input type="text" id="setEditVal" value="${esc(cur)}">`}</div>`,
           footerHtml: `<button class="btn-outline" id="seCancel">İptal</button><button class="btn-orange" id="seSave">Kaydet</button>`
         });
         document.getElementById('seCancel').onclick = closeModal;
         document.getElementById('seSave').onclick = async () => {
           try {
-            let val = document.getElementById('setEditVal').value;
-            if (key === 'posts_per_page') val = Math.max(1, Math.min(50, parseInt(val, 10) || 7));
+            const val = document.getElementById('setEditVal').value;
             const res = await apiPost('save_settings', { settings: { [key]: val } });
             state.blog = res.blog;
             closeModal();
@@ -6099,7 +6093,7 @@
       { key: 'section_trash', label: 'Çöp Kutusu', desc: 'Silinen öğeleri geri yükleme veya kalıcı silme' }
     ];
     const settingsRows = [
-      { key: 'settings_basic', label: 'Ayarlar → Temel', desc: 'Blog bilgileri, site simgesi, sayfa başına yayın sayısı ve Lightbox' },
+      { key: 'settings_basic', label: 'Ayarlar → Temel', desc: 'Blog bilgileri, site simgesi ve Lightbox' },
       { key: 'settings_comments', label: 'Ayarlar → Yorumlar', desc: 'Yorum izinleri, denetim ve yorumcu engelleme' },
       { key: 'settings_security', label: 'Ayarlar → Gizlilik ve Güvenlik', desc: 'Yakında modu, korunan sistem dosyaları ve okuyucu erişimi' },
       { key: 'settings_urls', label: 'Ayarlar → Yayınlama, URL ve RSS', desc: 'Kalıcı bağlantılar, URL köprüleri ve RSS beslemesi' },
@@ -6418,7 +6412,7 @@
       bodyHtml: `
         <div class="field">
           <label>Kimler yorum yapabilir?</label>
-          <label class="choice-row"><input type="radio" name="cwMode" value="name_contact" ${cur === 'name_contact' ? 'checked' : ''}><span><strong>Ad Soyad ve E-posta / Web Sitesi ile</strong><br><small style="color:var(--muted)">Ziyaretçiler Ad Soyad ile birlikte E-posta veya Web sitesi alanlarından en az birini girerek yorum yapar.</small></span></label>
+          <label class="choice-row"><input type="radio" name="cwMode" value="name_contact" ${cur === 'name_contact' ? 'checked' : ''}><span><strong>Ad Soyad ve E-posta / Web Sitesi ile</strong><br><small style="color:var(--muted)">Ziyaretçiler Ad Soyad alanını zorunlu, E-posta ve Web sitesi alanlarını isteğe bağlı olarak doldurup yorum yapar.</small></span></label>
           <label class="choice-row"><input type="radio" name="cwMode" value="anyone" ${cur === 'anyone' ? 'checked' : ''}><span><strong>Herkes — İsimsiz dahil</strong><br><small style="color:var(--muted)">İsim veya iletişim bilgisi girmeden de yorum yapılabilir.</small></span></label>
           <label class="choice-row"><input type="radio" name="cwMode" value="registered" ${cur === 'registered' ? 'checked' : ''}><span><strong>Yalnızca kayıtlı kullanıcılar</strong><br><small style="color:var(--muted)">Sadece oturum açmış yöneticiler ve özel okuyucular yorum yapabilir.</small></span></label>
         </div>
@@ -8037,50 +8031,41 @@
           </div>
         </div>
 
-        <div class="post-list trash-list">
+        <div class="trash-list">
           ${items.length === 0 ? `
             <div class="card card-pad trash-empty-card">
-              <div class="trash-empty-ico">${msIcon('delete', 42)}</div>
+              <div class="trash-empty-ico">${msIcon('delete', 40)}</div>
               <div class="trash-empty-title">${state.trashSearch ? 'Eşleşen silinmiş öğe bulunamadı' : 'Çöp kutusu boş'}</div>
-              <div class="trash-empty-sub">${state.trashSearch ? 'Arama teriminizi değiştirip tekrar deneyin.' : 'Silinen yayınlar, sayfalar, dosyalar ve yorumlar burada saklanır. İstediğiniz zaman geri yükleyebilir veya kalıcı olarak silebilirsiniz.'}</div>
+              <div class="trash-empty-sub">${state.trashSearch ? 'Arama teriminizi değiştirip tekrar deneyin.' : 'Silinen yayınlar, sayfalar, dosyalar ve yorumlar burada listelenir.'}</div>
             </div>
-          ` : items.map((it) => {
+          ` : `<div class="trash-list-card">${items.map((it) => {
             const km = kindMeta[it.kind] || kindMeta.post;
             const key = `${it.kind}:${it.id}`;
             const imgSrc = (it.kind === 'media' && it.is_image && it.preview_url) ? it.preview_url : (it.thumb || '');
             const thumbHtml = imgSrc
-              ? `<div class="post-thumb trash-thumb kind-${km.cls}"><img src="${esc(imgSrc)}" alt="" loading="lazy" onerror="this.remove()">${msIcon(km.ico, 20)}</div>`
-              : `<div class="post-thumb trash-thumb kind-${km.cls}">${msIcon(km.ico, 20)}</div>`;
-            const sizePart = (it.kind === 'media' && it.file_size) ? `<span class="trash-size-pill">${esc(formatBytes(it.file_size))}</span>` : '';
-            const cleanSub = (it.subtitle && it.subtitle !== km.label) ? it.subtitle : '';
+              ? `<div class="trash-thumb"><img src="${esc(imgSrc)}" alt="" loading="lazy" onerror="this.remove()">${msIcon(km.ico, 18)}</div>`
+              : `<div class="trash-thumb">${msIcon(km.ico, 18)}</div>`;
+            const metaParts = [km.label];
+            if (it.kind === 'media' && it.file_size) metaParts.push(formatBytes(it.file_size));
+            else if (it.meta) metaParts.push(it.meta);
+            if (it.deleted_formatted || it.deleted_at) metaParts.push(it.deleted_formatted || it.deleted_at);
             return `
-              <div class="post-row trash-row" data-trash-key="${esc(key)}">
-                <div class="trash-row-top">
-                  <label class="trash-chk-wrap" title="Seç">
-                    <input type="checkbox" class="trash-item-chk" value="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}">
-                  </label>
-                  ${thumbHtml}
-                  <div class="trash-main">
-                    <div class="trash-meta-top">
-                      <span class="trash-kind-badge kind-${km.cls}">${esc(km.label)}</span>
-                      ${it.meta ? `<span class="trash-meta-txt">${esc(it.meta)}</span>` : ''}
-                      ${sizePart}
-                    </div>
-                    <div class="trash-title">${esc(it.title || 'Başlıksız')}</div>
-                    ${cleanSub ? `<div class="trash-sub-preview">${esc(cleanSub)}</div>` : ''}
-                    <div class="trash-deleted-meta">
-                      ${msIcon('schedule', 13)}
-                      <span>Silinme: ${esc(it.deleted_formatted || it.deleted_at || '—')}</span>
-                    </div>
-                  </div>
+              <div class="trash-row" data-trash-key="${esc(key)}">
+                <label class="trash-chk-wrap" title="Seç">
+                  <input type="checkbox" class="trash-item-chk" value="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}">
+                </label>
+                ${thumbHtml}
+                <div class="trash-main">
+                  <div class="trash-title">${esc(it.title || 'Başlıksız')}</div>
+                  <div class="trash-meta">${esc(metaParts.join(' · '))}</div>
                 </div>
                 <div class="trash-actions">
-                  <button type="button" class="btn-outline btn-sm trash-restore-btn" data-trash-restore="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Geri yükle">${msIcon('restore_from_trash', 15)} <span>Geri Yükle</span></button>
-                  <button type="button" class="btn-outline btn-sm danger trash-purge-btn" data-trash-purge="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Kalıcı olarak sil">${msIcon('delete', 15)} <span>Kalıcı Sil</span></button>
+                  <button type="button" class="icon-btn sm trash-restore-btn" data-trash-restore="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Geri yükle" aria-label="Geri yükle">${msIcon('restore_from_trash', 18)}</button>
+                  <button type="button" class="icon-btn sm danger trash-purge-btn" data-trash-purge="${esc(key)}" data-kind="${esc(it.kind)}" data-id="${it.id}" title="Kalıcı olarak sil" aria-label="Kalıcı olarak sil">${msIcon('delete', 18)}</button>
                 </div>
               </div>
             `;
-          }).join('')}
+          }).join('')}</div>`}
         </div>
       `;
 

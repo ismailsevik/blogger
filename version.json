@@ -1,6 +1,6 @@
 {
-  "version": "1.0.6",
-  "build": 2026120105,
-  "released_at": "2026-12-01",
-  "notes": "Editör Yayın Ayarları paneli bileşen çubuğunun altından başlayacak şekilde düzeltildi; yorumlarda Ad Soyad ve E-posta / Web Sitesi tek seçenekte birleştirilip en az bir iletişim alanı zorunlu kılındı; Tema HTML düzenleyicisindeki Tüm Kod / Hızlı Mod alt çubuğu kaldırıldı; Dokümantasyon sayfasına 34 widget için içi boş HTML ve CSS iskeletleri eklendi; Çöp Kutusu silinen içerik kart tasarımı yenilendi; İçe Aktarım tasarımını değiştirmeden Substack (URL, .zip, .csv) desteği eklendi."
+  "version": "1.0.7",
+  "build": 2026121101,
+  "released_at": "2026-12-11",
+  "notes": "Yorumlardan Abone Profili / Fotoğraf Ekle seçeneği kaldırıldı ve Ad Soyad zorunlu, E-posta ile Web sitesi opsiyonel yapıldı; Ayarlar → Temel bölümünden sayfa başına yayın sayısı satırı kaldırıldı; Çöp Kutusu silinenler listesi tek satırlı sade tasarımla yenilendi; SQLite bağlantısı ve yerel SQLite3 uyumluluk katmanı PHP 8.4/8.5+ (Pdo\\Sqlite, PDO::connect, rowCount/closeCursor) destekleyecek şekilde güncellendi."
 }

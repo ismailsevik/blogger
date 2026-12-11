@@ -1605,9 +1605,6 @@ class BloggerTemplateEngine
             $out .= '<option value="name_contact">Ad Soyad ve E-posta / Web Sitesi</option>'
                 . '<option value="anonymous">İsimsiz Yorum</option>';
         }
-        if ($signedReaderEmail === '') {
-            $out .= '<option value="subscriber_profile" data-profile-url="' . Helpers::e($subProfileUrl) . '">Abone Profili / Fotoğraf Ekle ↗</option>';
-        }
         if (!$currentUser) {
             $out .= '<option value="login" data-login-url="' . Helpers::e($adminUrl) . '">Hesap ile Giriş Yap ↗</option>';
         }
@@ -1631,9 +1628,8 @@ class BloggerTemplateEngine
 
         $out .= '<div class="shb-cm-fields" id="commentFieldsGrid" hidden style="display:none;">'
             . '<input type="text" name="author_name" data-cm-field="name" data-sub-name="' . Helpers::e($subDisplayName) . '" class="shb-cm-input" placeholder="Ad Soyad *" maxlength="100">'
-            . '<input type="email" name="author_email" data-cm-field="email" class="shb-cm-input" placeholder="E-posta adresi" maxlength="150">'
-            . '<input type="text" inputmode="url" name="author_url" data-cm-field="url" class="shb-cm-input" placeholder="Web sitesi — https://..." maxlength="255">'
-            . '<div class="shb-cm-contact-hint" id="commentContactHint" style="display:none;">* E-posta veya web sitesi alanlarından en az biri zorunludur.</div>'
+            . '<input type="email" name="author_email" data-cm-field="email" class="shb-cm-input" placeholder="E-posta (İsteğe bağlı)" maxlength="150">'
+            . '<input type="text" inputmode="url" name="author_url" data-cm-field="url" class="shb-cm-input" placeholder="Web sitesi (İsteğe bağlı)" maxlength="255">'
             . '</div>';
         $out .= '<div class="shb-cm-anon-pill" id="commentAnonHint" style="display:none;">Yorumunuz <strong>İsimsiz</strong> olarak yayınlanacaktır.</div>';
 
@@ -2053,7 +2049,6 @@ class BloggerTemplateEngine
             . "#shbCommentFormWrap.shb-cm-locked .shb-cm-fields[hidden]{display:none!important;}\n"
             . "#shbCommentFormWrap.shb-cm-locked .shb-cm-fields.shb-cm-fields-1{grid-template-columns:1fr!important;}\n"
             . "#shbCommentFormWrap.shb-cm-locked .shb-cm-fields.shb-cm-fields-contact .shb-cm-input[data-cm-field=\"name\"]{grid-column:1 / -1!important;}\n"
-            . "#shbCommentFormWrap.shb-cm-locked .shb-cm-contact-hint{grid-column:1 / -1!important;font-size:11.5px!important;color:{$muted}!important;line-height:1.4!important;margin:0!important;padding:0 2px!important;}\n"
             . "#shbCommentFormWrap.shb-cm-locked .shb-cm-input{width:100%!important;padding:9px 12px!important;margin:0!important;border-radius:{$radius}px!important;background:{$surface}!important;color:{$text}!important;font-size:13px!important;line-height:1.4!important;outline:none!important;}\n"
             . "#shbCommentFormWrap.shb-cm-locked .shb-cm-input::placeholder{color:{$muted}!important;opacity:.8!important;}\n"
             . "#shbCommentFormWrap.shb-cm-locked .shb-cm-anon-pill{font-size:12.5px!important;color:{$muted}!important;background:transparent!important;padding:2px 0!important;}\n"

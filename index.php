@@ -768,9 +768,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'submi
     } elseif ($commentMethod === 'name_contact' && $authorName === '') {
         $msg = 'Lütfen Ad Soyad alanını doldurun.';
         $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);
-    } elseif ($commentMethod === 'name_contact' && $authorEmail === '' && $authorUrl === '') {
-        $msg = 'Yorum yapabilmek için E-posta adresi veya Web sitesi alanlarından en az birini doldurmanız gerekiyor.';
-        $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);
     } elseif ($commentMethod === 'name_contact' && $authorEmail !== '' && !filter_var($authorEmail, FILTER_VALIDATE_EMAIL)) {
         $msg = 'Lütfen geçerli bir e-posta adresi girin.';
         $respondComment(false, $msg, $postErrRedirect ? sprintf($postErrRedirect, rawurlencode($msg)) : null);

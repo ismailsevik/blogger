@@ -8,6 +8,7 @@ if (!defined('BLOGGER_INSTALLER_MODE')) {
 }
 require_once __DIR__ . '/config.php';
 require_once __DIR__ . '/core/DbShims.php';
+require_once __DIR__ . '/core/Database.php';
 require_once __DIR__ . '/core/Helpers.php';
 
 $installBase = Helpers::basePath();
@@ -36,7 +37,7 @@ if (file_exists(DATA_DIR . '/db_config.json') || file_exists(SQLITE_PATH)) {
 }
 
 $drivers = class_exists('PDO') ? PDO::getAvailableDrivers() : [];
-$hasPdoSqlite = in_array('sqlite', $drivers, true);
+$hasPdoSqlite = in_array('sqlite', $drivers, true) || class_exists('Pdo\\Sqlite');
 $hasNativeSqlite3 = class_exists('SQLite3');
 $hasSqlite = $hasPdoSqlite || $hasNativeSqlite3;
 
@@ -71,15 +72,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['setup_driver'])) {
             $saveErr = 'Bu PHP kurulumunda pdo_sqlite veya sqlite3 eklentisi yüklü değil. Lütfen MySQL / MariaDB seçeneğini kullanın.';
         } else {
             try {
-                if (!is_dir(dirname($targetFile))) {
-                    @mkdir(dirname($targetFile), 0777, true);
-                }
-                if (!file_exists($targetFile)) {
-                    @touch($targetFile);
-                }
-                $testConn = $hasPdoSqlite
-                    ? new PDO('sqlite:' . $targetFile, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION])
-                    : new Sqlite3PdoShim($targetFile);
+                $testConn = Database::connectSqlite($targetFile);
                 $testConn->exec('CREATE TABLE IF NOT EXISTS _test_ok (id INTEGER)');
                 $testConn->exec('DROP TABLE _test_ok');
                 $testConn = null;
@@ -130,20 +123,21 @@ if (!empty($_GET['saved'])) {
 
 $activeSupported = (DB_DRIVER === 'mysql') ? $hasMysql : $hasSqlite;
 $availExts = array_values(array_filter([
-    $hasPdoSqlite ? 'pdo_sqlite' : null,
+    class_exists('Pdo\\Sqlite') ? 'Pdo\\Sqlite' : ($hasPdoSqlite ? 'pdo_sqlite' : null),
     $hasNativeSqlite3 ? 'sqlite3' : null,
     $hasPdoMysql ? 'pdo_mysql' : null,
     $hasMysqli ? 'mysqli' : null,
 ]));
+$sqliteLibVer = $hasSqlite ? Database::getSqliteVersion() : '';
 
 $checks = [
-    'PHP Sürümü (>= 7.4)' => [
+    'PHP Sürümü (7.4 – 8.5+)' => [
         'ok' => version_compare(PHP_VERSION, '7.4.0', '>='),
         'info' => PHP_VERSION
     ],
     'Kullanılabilir Veritabanı Eklentileri' => [
         'ok' => !empty($availExts),
-        'info' => $availExts ? implode(', ', $availExts) : 'Yok'
+        'info' => ($availExts ? implode(', ', $availExts) : 'Yok') . ($sqliteLibVer !== '' ? (' · SQLite ' . $sqliteLibVer) : '')
     ],
     'Aktif Sürücü (' . DB_DRIVER . ')' => [
         'ok' => $activeSupported,
@@ -177,15 +171,15 @@ if ($activeSupported) {
                 $p = null;
             }
         } else {
-            if (!file_exists(SQLITE_PATH)) {
-                @touch(SQLITE_PATH);
+            $p = Database::connectSqlite(SQLITE_PATH);
+            if ($sqliteLibVer === '') {
+                $sqliteLibVer = Database::getSqliteVersion($p);
+                if ($sqliteLibVer !== '') {
+                    $checks['Kullanılabilir Veritabanı Eklentileri']['info'] = ($availExts ? implode(', ', $availExts) : 'Yok') . ' · SQLite ' . $sqliteLibVer;
+                }
             }
-            $p = $hasPdoSqlite
-                ? new PDO('sqlite:' . SQLITE_PATH, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION])
-                : new Sqlite3PdoShim(SQLITE_PATH);
             $p = null;
         }
-        require_once __DIR__ . '/core/Database.php';
         Database::getConnection();
         $dbInitOk = true;
     } catch (Throwable $e) {

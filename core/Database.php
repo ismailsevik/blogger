@@ -1,10 +1,10 @@
 <?php
 /**
  * Database Connection, Auto-Schema Initialization & Seed Data
- * Automatically supports:
- *   1. PDO SQLite (pdo_sqlite)
- *   2. Native SQLite3 extension (automatic fallback if pdo_sqlite is missing!)
- *   3. PDO MySQL (pdo_mysql)
+ * Automatically supports (PHP 7.4 – PHP 8.5+):
+ *   1. PHP 8.4+ Pdo\Sqlite & PDO SQLite (pdo_sqlite)
+ *   2. Native SQLite3 extension (automatic fallback if pdo_sqlite is missing or fails!)
+ *   3. PHP 8.4+ Pdo\Mysql & PDO MySQL (pdo_mysql)
  *   4. Native MySQLi extension (automatic fallback if pdo_mysql is missing!)
  */
 
@@ -29,9 +29,10 @@ class Database
 
         try {
             if (DB_DRIVER === 'mysql') {
-                if (extension_loaded('pdo_mysql')) {
+                $pdoDrivers = class_exists('PDO') ? PDO::getAvailableDrivers() : [];
+                if (in_array('mysql', $pdoDrivers, true)) {
                     $baseDsn = sprintf('mysql:host=%s;port=%s;charset=%s', MYSQL_HOST, MYSQL_PORT, MYSQL_CHARSET);
-                    $tmpPdo = new PDO($baseDsn, MYSQL_USERNAME, MYSQL_PASSWORD, [
+                    $tmpPdo = self::openPdo($baseDsn, MYSQL_USERNAME, MYSQL_PASSWORD, [
                         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                     ]);
                     $dbNameSafe = preg_replace('/[^a-zA-Z0-9_]/', '', MYSQL_DATABASE) ?: 'blogger';
@@ -39,7 +40,7 @@ class Database
                     $tmpPdo = null;
 
                     $dsn = sprintf('mysql:host=%s;port=%s;dbname=%s;charset=%s', MYSQL_HOST, MYSQL_PORT, $dbNameSafe, MYSQL_CHARSET);
-                    self::$pdo = new PDO($dsn, MYSQL_USERNAME, MYSQL_PASSWORD, [
+                    self::$pdo = self::openPdo($dsn, MYSQL_USERNAME, MYSQL_PASSWORD, [
                         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
                         PDO::ATTR_EMULATE_PREPARES => false,
@@ -50,36 +51,7 @@ class Database
                     throw new RuntimeException('PHP kurulumunda ne pdo_mysql ne de mysqli eklentisi etkin.');
                 }
             } else {
-                $sqliteFile = SQLITE_PATH;
-                $sqliteDir = dirname($sqliteFile);
-                if (!is_dir($sqliteDir)) {
-                    @mkdir($sqliteDir, 0777, true);
-                }
-                if (!file_exists($sqliteFile)) {
-                    @touch($sqliteFile);
-                    @chmod($sqliteFile, 0666);
-                }
-
-                if (extension_loaded('pdo_sqlite')) {
-                    $dsn = 'sqlite:' . $sqliteFile;
-                    self::$pdo = new PDO($dsn, null, null, [
-                        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-                        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                    ]);
-                } elseif (class_exists('SQLite3')) {
-                    self::$pdo = new Sqlite3PdoShim($sqliteFile);
-                } else {
-                    throw new RuntimeException('PHP kurulumunda pdo_sqlite ve sqlite3 eklentileri yüklü değil. Kurulum Sihirbazından MySQL / MariaDB seçebilirsiniz.');
-                }
-
-                // Android /sdcard (FUSE) safe SQLite pragmas (NO WAL mode!)
-                try {
-                    self::$pdo->exec('PRAGMA foreign_keys = ON;');
-                    self::$pdo->exec('PRAGMA busy_timeout = 5000;');
-                    self::$pdo->exec('PRAGMA journal_mode = MEMORY;');
-                } catch (Throwable $ignore) {
-                    // Safe fallback on restricted filesystems
-                }
+                self::$pdo = self::connectSqlite(SQLITE_PATH);
             }
         } catch (Throwable $e) {
             if (defined('BLOGGER_INSTALLER_MODE') && BLOGGER_INSTALLER_MODE) {
@@ -91,6 +63,137 @@ class Database
 
         self::initSchema();
         return self::$pdo;
+    }
+
+    /**
+     * Open a PDO connection using PHP 8.4+ PDO::connect() (returning Pdo\Sqlite / Pdo\Mysql)
+     * when available, with seamless fallback to new PDO() on PHP 7.4–8.3.
+     */
+    private static function openPdo(string $dsn, ?string $user = null, ?string $pass = null, array $opts = []): PDO
+    {
+        if (method_exists('PDO', 'connect')) {
+            return PDO::connect($dsn, $user, $pass, $opts);
+        }
+        return new PDO($dsn, $user, $pass, $opts);
+    }
+
+    /**
+     * Connect to SQLite with full PHP 7.4 – PHP 8.5+ support (Pdo\Sqlite, PDO sqlite, or SQLite3 shim)
+     * and safe PRAGMA tuning for both standard hosting filesystems and Android /sdcard (FUSE).
+     */
+    public static function connectSqlite(string $sqliteFile)
+    {
+        $sqliteDir = dirname($sqliteFile);
+        if (!is_dir($sqliteDir)) {
+            @mkdir($sqliteDir, 0777, true);
+        }
+        if (!file_exists($sqliteFile)) {
+            @touch($sqliteFile);
+            @chmod($sqliteFile, 0666);
+        }
+
+        $pdoDrivers = class_exists('PDO') ? PDO::getAvailableDrivers() : [];
+        $hasPdoSqlite = in_array('sqlite', $pdoDrivers, true) || class_exists('Pdo\\Sqlite');
+        $hasNativeSqlite3 = class_exists('SQLite3');
+
+        $conn = null;
+        $pdoErr = null;
+
+        if ($hasPdoSqlite) {
+            try {
+                $dsn = 'sqlite:' . $sqliteFile;
+                $opts = [
+                    PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+                    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                    PDO::ATTR_TIMEOUT => 5,
+                ];
+                if (defined('PDO::ATTR_STRINGIFY_FETCHES')) {
+                    $opts[PDO::ATTR_STRINGIFY_FETCHES] = false;
+                }
+                $conn = self::openPdo($dsn, null, null, $opts);
+            } catch (Throwable $e) {
+                $pdoErr = $e;
+                if (!$hasNativeSqlite3) {
+                    throw $e;
+                }
+            }
+        }
+
+        if ($conn === null) {
+            if ($hasNativeSqlite3) {
+                $conn = new Sqlite3PdoShim($sqliteFile);
+            } else {
+                if ($pdoErr !== null) {
+                    throw $pdoErr;
+                }
+                throw new RuntimeException('PHP kurulumunda pdo_sqlite ve sqlite3 eklentileri yüklü değil. Kurulum Sihirbazından MySQL / MariaDB seçebilirsiniz.');
+            }
+        }
+
+        self::configureSqlitePragmas($conn, $sqliteFile);
+        return $conn;
+    }
+
+    /**
+     * Execute SQLite PRAGMAs safely across PHP 7.4–8.5+ (draining row-returning PRAGMAs
+     * so strict SQLite 3.45+ / Pdo\Sqlite never retains open result cursors).
+     */
+    private static function configureSqlitePragmas($conn, string $sqliteFile): void
+    {
+        $runPragma = static function (string $sql) use ($conn): void {
+            $st = $conn->query($sql);
+            if ($st) {
+                $st->fetchAll();
+                if (method_exists($st, 'closeCursor')) {
+                    $st->closeCursor();
+                }
+            }
+        };
+
+        $normPath = str_replace('\\', '/', $sqliteFile);
+        $isAndroidFuse = (bool)preg_match('#^/(sdcard|storage)(/|$)#i', $normPath);
+
+        foreach (['PRAGMA foreign_keys = ON', 'PRAGMA busy_timeout = 5000', 'PRAGMA temp_store = MEMORY', 'PRAGMA synchronous = NORMAL'] as $pragma) {
+            try {
+                $runPragma($pragma);
+            } catch (Throwable $ignore) {
+            }
+        }
+
+        $journalModes = $isAndroidFuse ? ['MEMORY', 'DELETE'] : ['WAL', 'DELETE', 'MEMORY'];
+        foreach ($journalModes as $mode) {
+            try {
+                $runPragma('PRAGMA journal_mode = ' . $mode);
+                break;
+            } catch (Throwable $ignore) {
+            }
+        }
+    }
+
+    public static function getSqliteVersion($conn = null): string
+    {
+        try {
+            if ($conn !== null) {
+                $st = $conn->query('SELECT sqlite_version()');
+                if ($st) {
+                    $ver = (string)$st->fetchColumn();
+                    if (method_exists($st, 'closeCursor')) {
+                        $st->closeCursor();
+                    }
+                    if ($ver !== '') {
+                        return $ver;
+                    }
+                }
+            }
+            if (class_exists('SQLite3')) {
+                $info = SQLite3::version();
+                if (!empty($info['versionString'])) {
+                    return (string)$info['versionString'];
+                }
+            }
+        } catch (Throwable $ignore) {
+        }
+        return '';
     }
 
     private static function renderConnectionError(string $errorMsg): void
@@ -105,12 +208,13 @@ class Database
             return;
         }
         $drivers = class_exists('PDO') ? PDO::getAvailableDrivers() : [];
-        $hasSqlite = in_array('sqlite', $drivers, true) || class_exists('SQLite3');
+        $hasPdoSqlite = in_array('sqlite', $drivers, true) || class_exists('Pdo\\Sqlite');
+        $hasSqlite = $hasPdoSqlite || class_exists('SQLite3');
         $hasMysql = in_array('mysql', $drivers, true) || class_exists('mysqli');
         $extList = array_values(array_filter([
-            extension_loaded('pdo_sqlite') ? 'pdo_sqlite' : null,
+            class_exists('Pdo\\Sqlite') ? 'Pdo\\Sqlite' : ($hasPdoSqlite ? 'pdo_sqlite' : null),
             class_exists('SQLite3') ? 'sqlite3' : null,
-            extension_loaded('pdo_mysql') ? 'pdo_mysql' : null,
+            in_array('mysql', $drivers, true) ? 'pdo_mysql' : null,
             class_exists('mysqli') ? 'mysqli' : null,
         ]));
         $scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/index.php')), '/');
@@ -489,6 +593,9 @@ class Database
                         foreach ($st->fetchAll() as $r) {
                             $existing[strtolower((string)($r['name'] ?? ''))] = true;
                         }
+                        if (method_exists($st, 'closeCursor')) {
+                            $st->closeCursor();
+                        }
                     }
                 }
                 foreach ($colsNeeded as $col => $def) {
@@ -526,6 +633,9 @@ class Database
                     foreach ($st->fetchAll() as $r) {
                         $existing[strtolower((string)($r['name'] ?? ''))] = true;
                     }
+                    if (method_exists($st, 'closeCursor')) {
+                        $st->closeCursor();
+                    }
                 }
             }
             foreach ($colsNeeded as $col => $def) {
@@ -561,6 +671,9 @@ class Database
                     foreach ($st->fetchAll() as $r) {
                         $existing[strtolower((string)($r['name'] ?? ''))] = true;
                     }
+                    if (method_exists($st, 'closeCursor')) {
+                        $st->closeCursor();
+                    }
                 }
             }
             foreach ($colsNeeded as $col => $def) {
@@ -582,7 +695,11 @@ class Database
                     $pdo->exec("ALTER TABLE posts ADD COLUMN subscribers_only INTEGER DEFAULT 0");
                 }
             } else {
-                $cols = $pdo->query("PRAGMA table_info(posts)")->fetchAll();
+                $st = $pdo->query("PRAGMA table_info(posts)");
+                $cols = $st ? $st->fetchAll() : [];
+                if ($st && method_exists($st, 'closeCursor')) {
+                    $st->closeCursor();
+                }
                 $has = false;
                 foreach ($cols as $c) {
                     if (($c['name'] ?? '') === 'subscribers_only') {
