@@ -4318,12 +4318,18 @@
             <button type="button" class="btn-outline btn-sm" id="ehReplaceAllBtn">Tümünü Değiştir</button>
           </div>
           <div class="html-ed-body">
-            <textarea id="ehXmlCode" class="html-ed-area" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="soft" placeholder="Blogger tema XML / HTML kodunuzu buraya yazın..."></textarea>
+            <div class="html-ed-gutter" id="ehGutter" aria-hidden="true"><div class="html-ed-gutter-inner" id="ehGutterInner"></div></div>
+            <div class="html-ed-stage">
+              <pre class="html-ed-highlight" id="ehHighlight" aria-hidden="true"></pre>
+              <textarea id="ehXmlCode" class="html-ed-area" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" wrap="off" placeholder="Blogger tema XML / HTML kodunuzu buraya yazın..."></textarea>
+            </div>
           </div>
         </div>
       `;
 
       const area = document.getElementById('ehXmlCode');
+      const hlEl = document.getElementById('ehHighlight');
+      const gutterInner = document.getElementById('ehGutterInner');
       const metaEl = document.getElementById('ehMeta');
       const statusEl = document.getElementById('ehXmlStatus');
       const jumpBtn = document.getElementById('ehJumpBtn');
@@ -4331,52 +4337,230 @@
       const replaceBar = document.getElementById('ehReplaceBar');
       const saveBtn = document.getElementById('ehSaveBtn');
 
-      let lineCount = rawXml.split('\n').length;
+      // Windowed Virtualized Editor State (zero lag even on 10,000+ line Blogger XML themes!)
+      const LINE_H = 20;
+      const FULL_THRESHOLD = 360;
+      const WINDOW_LINES = 220;
+      const SHIFT_STEP = 100;
+      const EDGE_LINES = 10;
+
+      let allLines = rawXml.replace(/\r\n?/g, '\n').split('\n');
+      let winStart = 0;
+      let winEnd = allLines.length <= FULL_THRESHOLD ? allLines.length : Math.min(allLines.length, WINDOW_LINES);
+      let activeLine = 1;
       let dirty = false;
       let lastMetaStr = '';
-      let lastFindPos = 0;
+      let lastFindLine = 0;
+      let lastFindCol = 0;
+      let isShifting = false;
+      let hlTimer = null;
 
-      const updateMeta = (recount = false) => {
-        if (recount) {
-          lineCount = area.value.split('\n').length;
+      // Fast Blogger-style XML/HTML/CSS syntax highlighter (capped per-line so giant minified CSS lines stay <1ms)
+      const escHl = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const highlightAttrs = (raw) => raw.replace(
+        /(\s+)((?:expr:|b:|xmlns:)?[a-zA-Z0-9_:-]+)(\s*=\s*)("[^"]*"|'[^']*')/g,
+        (_, sp, name, eq, val) => {
+          const cls = /^(expr:|b:|xmlns:)/i.test(name) ? 'hl-expr' : 'hl-attr';
+          const vHtml = escHl(val).replace(/\bdata:[a-zA-Z0-9_.-]+/g, '<span class="hl-var">$&</span>');
+          return `${sp}<span class="${cls}">${escHl(name)}</span>${escHl(eq)}<span class="hl-str">${vHtml}</span>`;
         }
-        const nextStr = `${tplData.theme_name || 'Tema'} · ${lineCount} satır${dirty ? ' · Değiştirildi' : ''}`;
+      );
+
+      const highlightBloggerLine = (line) => {
+        if (!line) return ' ';
+        const MAX_HL = 3200;
+        const head = line.length > MAX_HL ? line.slice(0, MAX_HL) : line;
+        const tail = line.length > MAX_HL ? escHl(line.slice(MAX_HL)) : '';
+        const tokenRe = /(<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|\/\*[\s\S]*?(?:\*\/|$)|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|<\/?[a-zA-Z!][a-zA-Z0-9_:-]*(?:\s[^>]*)?\/?>|\$\([a-zA-Z0-9_.-]+\))/g;
+        let out = '';
+        let last = 0;
+        let m;
+        while ((m = tokenRe.exec(head)) !== null) {
+          if (m.index > last) {
+            out += escHl(head.slice(last, m.index));
+          }
+          const tok = m[0];
+          if (tok.startsWith('<!--') || tok.startsWith('<![CDATA[') || tok.startsWith('/*')) {
+            out += `<span class="hl-com">${escHl(tok)}</span>`;
+          } else if (tok.startsWith('$(')) {
+            out += `<span class="hl-var">${escHl(tok)}</span>`;
+          } else if (tok.startsWith('<')) {
+            const tm = tok.match(/^(<\/?)([a-zA-Z0-9_:.-]+)([\s\S]*?)(\/?>)$/);
+            if (tm) {
+              const isBlogger = /^(b:|data:)/i.test(tm[2]);
+              const tagCls = isBlogger ? 'hl-btag' : 'hl-tag';
+              const attrHtml = tm[3] ? highlightAttrs(tm[3]) : '';
+              out += `<span class="${tagCls}">${escHl(tm[1] + tm[2])}</span>${attrHtml}<span class="${tagCls}">${escHl(tm[4])}</span>`;
+            } else {
+              out += escHl(tok);
+            }
+          } else {
+            out += escHl(tok);
+          }
+          last = tokenRe.lastIndex;
+        }
+        if (last < head.length) {
+          out += escHl(head.slice(last));
+        }
+        return out + tail;
+      };
+
+      const updateMeta = () => {
+        const total = allLines.length;
+        const rangeTxt = total > FULL_THRESHOLD ? ` · ${winStart + 1}–${winEnd}/${total}` : ` · ${total} satır`;
+        const nextStr = `${tplData.theme_name || 'Tema'}${rangeTxt}${dirty ? ' · Değiştirildi' : ''}`;
         if (nextStr !== lastMetaStr) {
           lastMetaStr = nextStr;
           metaEl.textContent = nextStr;
         }
       };
 
-      const getFullXml = () => area.value;
+      const flushWindow = () => {
+        const curWinLines = area.value.replace(/\r\n?/g, '\n').split('\n');
+        allLines.splice(winStart, winEnd - winStart, ...curWinLines);
+        winEnd = winStart + curWinLines.length;
+      };
 
-      area.value = rawXml;
-      area.scrollTop = 0;
-      updateMeta();
+      const syncScrollTransforms = () => {
+        const st = area.scrollTop;
+        const sl = area.scrollLeft;
+        hlEl.style.transform = `translate3d(${-sl}px, ${-st}px, 0)`;
+        gutterInner.style.transform = `translate3d(0, ${-st}px, 0)`;
+      };
 
-      // Zero-overhead input listener: avoids expensive layout/splitting on every keystroke
-      area.addEventListener('input', () => {
-        if (!dirty) {
-          dirty = true;
-          updateMeta();
+      const paintHighlightAndGutter = () => {
+        const winSlice = allLines.slice(winStart, winEnd);
+        const hlParts = new Array(winSlice.length);
+        const gutParts = new Array(winSlice.length);
+        for (let i = 0; i < winSlice.length; i++) {
+          const ln = winStart + i + 1;
+          const act = (ln === activeLine) ? ' is-active' : '';
+          gutParts[i] = `<div class="html-ed-ln${act}">${ln}</div>`;
+          hlParts[i] = `<span class="html-ed-hl-line${act}">${highlightBloggerLine(winSlice[i])}</span>`;
         }
+        gutterInner.innerHTML = gutParts.join('');
+        hlEl.innerHTML = hlParts.join('');
+        syncScrollTransforms();
+      };
+
+      const loadWindow = (startIdx, focusRelLine = -1, selCol = 0, selLen = 0) => {
+        const total = allLines.length;
+        if (total <= FULL_THRESHOLD) {
+          winStart = 0;
+          winEnd = total;
+        } else {
+          winStart = Math.max(0, Math.min(total - Math.min(total, WINDOW_LINES), startIdx));
+          winEnd = Math.min(total, winStart + WINDOW_LINES);
+        }
+        isShifting = true;
+        area.value = allLines.slice(winStart, winEnd).join('\n');
+        paintHighlightAndGutter();
+        updateMeta();
+
+        if (focusRelLine >= 0) {
+          const winLines = allLines.slice(winStart, winEnd);
+          const rel = Math.max(0, Math.min(winLines.length - 1, focusRelLine));
+          let charPos = 0;
+          for (let i = 0; i < rel; i++) {
+            charPos += winLines[i].length + 1;
+          }
+          const lineLen = (winLines[rel] || '').length;
+          const sFrom = charPos + Math.max(0, Math.min(lineLen, selCol));
+          const sTo = selLen > 0 ? Math.min(charPos + lineLen, sFrom + selLen) : sFrom;
+          const targetTop = Math.max(0, (rel - 3) * LINE_H);
+          area.scrollTop = targetTop;
+          area.scrollLeft = 0;
+          syncScrollTransforms();
+          try {
+            area.focus({ preventScroll: true });
+          } catch (_) {
+            area.focus();
+          }
+          area.setSelectionRange(sFrom, sTo);
+          // Re-apply scrollTop in case mobile browser nudged it on selection
+          area.scrollTop = targetTop;
+          syncScrollTransforms();
+        }
+        isShifting = false;
+      };
+
+      const getFullXml = () => {
+        flushWindow();
+        return allLines.join('\n');
+      };
+
+      // Initial render (instant!)
+      loadWindow(0);
+      area.scrollTop = 0;
+      syncScrollTransforms();
+
+      // Debounced syntax re-highlight on typing (zero keystroke lag!)
+      area.addEventListener('input', () => {
+        if (!dirty) dirty = true;
+        clearTimeout(hlTimer);
+        hlTimer = setTimeout(() => {
+          flushWindow();
+          paintHighlightAndGutter();
+          updateMeta();
+        }, 55);
       });
 
-      const jumpToLine = (lineNum, selectStartCol = 0, selectLen = -1) => {
-        const lines = area.value.split('\n');
-        const total = Math.max(1, lines.length);
+      // GPU-accelerated scroll sync + seamless auto-paging at window boundaries for large files
+      area.addEventListener('scroll', () => {
+        syncScrollTransforms();
+        if (isShifting || allLines.length <= FULL_THRESHOLD) return;
+        const maxScroll = Math.max(0, area.scrollHeight - area.clientHeight);
+        if (maxScroll <= 0) return;
+        const edgePx = EDGE_LINES * LINE_H;
+        if (area.scrollTop > maxScroll - edgePx && winEnd < allLines.length) {
+          const prevTop = area.scrollTop;
+          const prevLeft = area.scrollLeft;
+          flushWindow();
+          const nextStart = Math.min(allLines.length - WINDOW_LINES, winStart + SHIFT_STEP);
+          const delta = nextStart - winStart;
+          if (delta > 0) {
+            isShifting = true;
+            winStart = nextStart;
+            winEnd = Math.min(allLines.length, winStart + WINDOW_LINES);
+            area.value = allLines.slice(winStart, winEnd).join('\n');
+            paintHighlightAndGutter();
+            updateMeta();
+            area.scrollTop = Math.max(0, prevTop - delta * LINE_H);
+            area.scrollLeft = prevLeft;
+            syncScrollTransforms();
+            isShifting = false;
+          }
+        } else if (area.scrollTop < edgePx && winStart > 0) {
+          const prevTop = area.scrollTop;
+          const prevLeft = area.scrollLeft;
+          flushWindow();
+          const nextStart = Math.max(0, winStart - SHIFT_STEP);
+          const delta = winStart - nextStart;
+          if (delta > 0) {
+            isShifting = true;
+            winStart = nextStart;
+            winEnd = Math.min(allLines.length, winStart + WINDOW_LINES);
+            area.value = allLines.slice(winStart, winEnd).join('\n');
+            paintHighlightAndGutter();
+            updateMeta();
+            area.scrollTop = prevTop + delta * LINE_H;
+            area.scrollLeft = prevLeft;
+            syncScrollTransforms();
+            isShifting = false;
+          }
+        }
+      }, { passive: true });
+
+      const jumpToLine = (lineNum, selectStartCol = 0, selectLen = 0) => {
+        flushWindow();
+        const total = Math.max(1, allLines.length);
         const ln = Math.max(1, Math.min(total, parseInt(lineNum, 10) || 1));
         const targetIdx = ln - 1;
-        let charPos = 0;
-        for (let i = 0; i < targetIdx; i++) {
-          charPos += (lines[i] ? lines[i].length : 0) + 1;
-        }
-        const curLineText = lines[targetIdx] || '';
-        const selFrom = charPos + Math.max(0, selectStartCol);
-        const selTo = selectLen >= 0 ? (selFrom + selectLen) : (charPos + curLineText.length);
-        area.focus();
-        area.setSelectionRange(selFrom, selTo);
-        const ratio = total > 1 ? (targetIdx / total) : 0;
-        area.scrollTop = Math.max(0, Math.round(area.scrollHeight * ratio - area.clientHeight * 0.25));
+        activeLine = ln;
+        const desiredStart = total <= FULL_THRESHOLD ? 0 : Math.max(0, targetIdx - 35);
+        requestAnimationFrame(() => {
+          loadWindow(desiredStart, targetIdx - (total <= FULL_THRESHOLD ? 0 : Math.min(total - Math.min(total, WINDOW_LINES), desiredStart)), selectStartCol, selectLen);
+        });
       };
 
       const closeJumpMenu = () => jumpMenu.classList.remove('open');
@@ -4421,7 +4605,10 @@
             area.value = area.value.substring(0, s) + '  ' + area.value.substring(en);
             area.selectionStart = area.selectionEnd = s + 2;
           }
-          if (!dirty) { dirty = true; updateMeta(); }
+          dirty = true;
+          flushWindow();
+          paintHighlightAndGutter();
+          updateMeta();
         } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
           saveBtn.click();
@@ -4432,35 +4619,34 @@
         }
       });
 
-      // Full-file Find & Replace across template code
+      // Full-file Find & Replace across allLines (zero lag on large XML!)
       const findIn = document.getElementById('ehFindInput');
       const repIn = document.getElementById('ehReplaceInput');
       const doFindNext = () => {
         const q = findIn.value;
         if (!q) return false;
-        const val = area.value;
-        const low = val.toLowerCase();
+        flushWindow();
         const ql = q.toLowerCase();
-        let idx = low.indexOf(ql, lastFindPos);
-        if (idx === -1 && lastFindPos > 0) {
-          idx = low.indexOf(ql, 0);
-        }
-        if (idx !== -1) {
-          lastFindPos = idx + ql.length;
-          area.focus();
-          area.setSelectionRange(idx, idx + ql.length);
-          const before = val.slice(0, idx);
-          const lineIdx = before.split('\n').length - 1;
-          const totalLines = Math.max(1, val.split('\n').length);
-          const ratio = totalLines > 1 ? (lineIdx / totalLines) : 0;
-          area.scrollTop = Math.max(0, Math.round(area.scrollHeight * ratio - area.clientHeight * 0.25));
-          return true;
+        const total = allLines.length;
+        for (let pass = 0; pass < 2; pass++) {
+          const startL = pass === 0 ? lastFindLine : 0;
+          const endL = pass === 0 ? total : Math.min(total, lastFindLine + 1);
+          for (let i = startL; i < endL; i++) {
+            const fromCol = (pass === 0 && i === lastFindLine) ? lastFindCol : 0;
+            const c = allLines[i].toLowerCase().indexOf(ql, fromCol);
+            if (c !== -1) {
+              lastFindLine = i;
+              lastFindCol = c + ql.length;
+              jumpToLine(i + 1, c, q.length);
+              return true;
+            }
+          }
         }
         toast('Bulunamadı: ' + q);
         return false;
       };
       findIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); doFindNext(); } });
-      findIn.addEventListener('input', () => { lastFindPos = 0; });
+      findIn.addEventListener('input', () => { lastFindLine = 0; lastFindCol = 0; });
       document.getElementById('ehFindNextBtn').onclick = doFindNext;
       document.getElementById('ehReplaceOneBtn').onclick = () => {
         const q = findIn.value;
@@ -4475,23 +4661,31 @@
             area.value = area.value.substring(0, s) + r + area.value.substring(en);
             area.setSelectionRange(s, s + r.length);
           }
-          lastFindPos = s + r.length;
           dirty = true;
-          updateMeta(true);
+          flushWindow();
+          paintHighlightAndGutter();
+          updateMeta();
         }
         doFindNext();
       };
       document.getElementById('ehReplaceAllBtn').onclick = () => {
         const q = findIn.value;
         if (!q) return;
+        flushWindow();
         const rep = repIn.value;
-        const parts = area.value.split(q);
-        const count = parts.length - 1;
+        let count = 0;
+        for (let i = 0; i < allLines.length; i++) {
+          if (allLines[i].includes(q)) {
+            const parts = allLines[i].split(q);
+            count += parts.length - 1;
+            allLines[i] = parts.join(rep);
+          }
+        }
         if (count === 0) { toast('Eşleşme bulunamadı.'); return; }
-        area.value = parts.join(rep);
         dirty = true;
-        lastFindPos = 0;
-        updateMeta(true);
+        lastFindLine = 0;
+        lastFindCol = 0;
+        loadWindow(winStart);
         toast(`${count} eşleşme değiştirildi.`);
       };
 
@@ -4576,19 +4770,33 @@
           ${ico('edit')}
           <div class="setting-info">
             <div class="setting-label">Blog bilgileri</div>
-            <div class="setting-value">${esc(b.title)}${b.description ? ' · ' + esc(b.description.slice(0, 80)) : ''}</div>
+            <div class="setting-value">${esc(b.title)}${b.description ? ' · ' + esc(b.description.slice(0, 60)) : ''} · Site simgesi: ${s.favicon ? 'Özel' : 'Varsayılan'} · Lightbox: ${s.lightbox_enabled ? 'Açık' : 'Kapalı'}</div>
           </div>
           <span class="setting-action">${msIcon('chevron_right', 18)}</span>
         </div>
-        <div class="setting-row" id="editFaviconRow">
-          ${ico('image')}
-          <div class="setting-info"><div class="setting-label">Site simgesi</div><div class="setting-value">${esc(s.favicon || 'Varsayılan')}</div></div>
-          <span class="setting-action">${msIcon('upload', 16)}${msIcon('chevron_right', 18)}</span>
+        <div class="setting-row" id="editSearchVisibleRow">
+          ${ico('search')}
+          <div class="setting-info">
+            <div class="setting-label">Arama motorlarında görünür</div>
+            <div class="setting-value">${s.search_visible ? 'Aktif · Arama motorları blogunuzu dizine ekleyebilir' : 'Kapalı · Sayfalara noindex etiketi eklenir'}</div>
+          </div>
+          <label class="switch" title="Arama motorlarında görünürlüğü aç/kapat"><input type="checkbox" data-toggle-setting="search_visible" ${s.search_visible ? 'checked' : ''}><span class="slider"></span></label>
         </div>
-        <div class="setting-row setting-row-static">
-          ${ico('image')}
-          <div class="setting-info"><div class="setting-label">Resimleri Lightbox ile aç</div></div>
-          <label class="switch"><input type="checkbox" data-toggle-setting="lightbox_enabled" ${s.lightbox_enabled ? 'checked' : ''}><span class="slider"></span></label>
+        <div class="setting-row" id="editComingSoonRow">
+          ${ico('schedule')}
+          <div class="setting-info">
+            <div class="setting-label">Yakında modu</div>
+            <div class="setting-value">${s.coming_soon_enabled ? 'Aktif — ' + esc(s.coming_soon_title || 'Açılış sayfası görünür') : 'Kapalı · Tasarımı özelleştirmek için tıklayın'}</div>
+          </div>
+          <label class="switch" title="Yakında modunu aç/kapat"><input type="checkbox" data-toggle-setting="coming_soon_enabled" ${s.coming_soon_enabled ? 'checked' : ''}><span class="slider"></span></label>
+        </div>
+        <div class="setting-row" id="editReaderAccessRow">
+          ${ico('visibility')}
+          <div class="setting-info">
+            <div class="setting-label">Okuyucu erişimi</div>
+            <div class="setting-value">${s.reader_access === 'private' ? 'Özel okuyucular · Sadece aboneler' : 'Herkese açık'}</div>
+          </div>
+          <span class="setting-action">${msIcon('chevron_right', 18)}</span>
         </div>
       </div>`);
     }
@@ -4645,14 +4853,6 @@
           </div>
           <span class="setting-action">${msIcon('chevron_right', 18)}</span>
         </div>
-        <div class="setting-row" id="editComingSoonRow">
-          ${ico('schedule')}
-          <div class="setting-info">
-            <div class="setting-label">Yakında modu</div>
-            <div class="setting-value">${s.coming_soon_enabled ? 'Aktif — ' + esc(s.coming_soon_title || 'Açılış sayfası görünür') : 'Kapalı · Tasarımı özelleştirmek için tıklayın'}</div>
-          </div>
-          <label class="switch" title="Yakında modunu aç/kapat"><input type="checkbox" data-toggle-setting="coming_soon_enabled" ${s.coming_soon_enabled ? 'checked' : ''}><span class="slider"></span></label>
-        </div>
         <div class="setting-row" id="manageProtectedFilesRow">
           ${ico('shield')}
           <div class="setting-info">
@@ -4660,14 +4860,6 @@
             <div class="setting-value">${s.protect_sensitive_files ? 'Aktif · ' + esc(pfList.join(', ')) : 'Kapalı · Yalnızca yöneticiye açık yolları seçin'}</div>
           </div>
           <label class="switch" title="Dosya korumasını aç/kapat"><input type="checkbox" data-toggle-setting="protect_sensitive_files" ${s.protect_sensitive_files ? 'checked' : ''}><span class="slider"></span></label>
-        </div>
-        <div class="setting-row" id="editReaderAccessRow">
-          ${ico('visibility')}
-          <div class="setting-info">
-            <div class="setting-label">Okuyucu erişimi</div>
-            <div class="setting-value">${s.reader_access === 'private' ? 'Özel okuyucular · Sadece aboneler' : 'Herkese açık'}</div>
-          </div>
-          <span class="setting-action">${msIcon('chevron_right', 18)}</span>
         </div>` : ''}
       </div>`);
     }
@@ -4993,7 +5185,7 @@
     });
 
     bindClick('editBlogInfoRow', openBlogInfoModal);
-    bindClick('editFaviconRow', openFaviconModal);
+    bindClick('editSearchVisibleRow', openSeoMetaModal);
     bindClick('editCommentRulesRow', openCommentRulesModal);
     bindClick('manageBlockedCommentersRow', () => {
       state.commentFilter = 'blocked';
@@ -5853,6 +6045,8 @@
 
   function openBlogInfoModal() {
     const b = state.blog;
+    const s = b.settings_arr || {};
+    const curFav = s.favicon || '';
     openModal({
       title: 'Blog Bilgileri',
       bodyHtml: `
@@ -5860,19 +6054,84 @@
           <label>Başlık</label>
           <input type="text" id="biTitle" value="${esc(b.title || '')}" required>
         </div>
-        <div class="field" style="margin-bottom:0;">
+        <div class="field">
           <label>Açıklama</label>
           <textarea id="biDesc" rows="3" placeholder="Blog açıklaması...">${esc(b.description || '')}</textarea>
+        </div>
+        <div class="field" style="padding-top:12px;border-top:1px solid var(--border-light);">
+          <label>Site Simgesi (Favicon)</label>
+          ${curFav ? `<div id="biFavPreviewRow" style="display:flex;align-items:center;gap:10px;margin-bottom:10px;padding:8px 10px;background:#fafafa;border-radius:6px;border:1px solid var(--border-light);"><img src="${esc(curFav)}" alt="" style="width:28px;height:28px;object-fit:contain;"><div style="flex:1;min-width:0;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(curFav)}</div><button type="button" class="btn-outline btn-sm" id="biFavReset" style="padding:3px 8px;font-size:11.5px;">Sıfırla</button></div>` : ''}
+          <input type="file" id="biFavFile" accept=".ico,.png,.svg,.webp,.jpg,.jpeg,image/*">
+          <small style="color:var(--muted);display:block;margin-top:4px;">ICO, PNG, SVG veya WEBP formatında kare bir görsel seçin veya URL girin.</small>
+          <div class="file-rename-box" id="biFavRenameBox" style="display:none;margin-top:8px;">
+            <img id="biFavFilePrev" class="file-preview-thumb" src="" alt="" style="object-fit:contain;background:#fff;">
+            <div class="file-rename-col">
+              <label for="biFavCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
+              <div class="file-rename-input-row">
+                <input type="text" id="biFavCustomName" placeholder="favicon">
+                <span class="file-ext-pill" id="biFavExtPill">.png</span>
+              </div>
+            </div>
+          </div>
+          <input type="text" id="biFavUrl" value="${esc(curFav)}" placeholder="https://..." style="margin-top:8px;">
+        </div>
+        <div class="field" style="margin-bottom:0;padding-top:10px;border-top:1px solid var(--border-light);">
+          <label class="choice-row" style="margin-bottom:0!important;">
+            <input type="checkbox" id="biLightbox" ${s.lightbox_enabled ? 'checked' : ''}>
+            <span><strong>Resimleri Lightbox ile aç</strong><br><small style="color:var(--muted);">Yayın görsellerine tıklandığında tam ekran önizleme açılır.</small></span>
+          </label>
         </div>
       `,
       footerHtml: `<button class="btn-outline" id="biCancel">İptal</button><button class="btn-orange" id="biSave">Kaydet</button>`
     });
+    const favFileEl = document.getElementById('biFavFile');
+    if (favFileEl) {
+      favFileEl.onchange = () => {
+        const f = favFileEl.files && favFileEl.files[0];
+        const box = document.getElementById('biFavRenameBox');
+        if (!f || !box) { if (box) box.style.display = 'none'; return; }
+        const parts = splitFileName(f.name);
+        const nameIn = document.getElementById('biFavCustomName');
+        const extEl = document.getElementById('biFavExtPill');
+        const prevEl = document.getElementById('biFavFilePrev');
+        if (nameIn) nameIn.value = parts.base;
+        if (extEl) extEl.textContent = parts.ext || '';
+        if (prevEl) prevEl.src = URL.createObjectURL(f);
+        box.style.display = 'flex';
+      };
+    }
+    const favResetBtn = document.getElementById('biFavReset');
+    if (favResetBtn) {
+      favResetBtn.onclick = () => {
+        const urlIn = document.getElementById('biFavUrl');
+        if (urlIn) urlIn.value = '';
+        if (favFileEl) favFileEl.value = '';
+        const box = document.getElementById('biFavRenameBox');
+        if (box) box.style.display = 'none';
+        const prevRow = document.getElementById('biFavPreviewRow');
+        if (prevRow) prevRow.style.display = 'none';
+      };
+    }
     document.getElementById('biCancel').onclick = closeModal;
     document.getElementById('biSave').onclick = async () => {
       try {
+        let finalFav = (document.getElementById('biFavUrl').value || '').trim();
+        const fileIn = document.getElementById('biFavFile');
+        if (fileIn && fileIn.files && fileIn.files[0]) {
+          const fd = new FormData();
+          fd.append('file', fileIn.files[0]);
+          const cname = (document.getElementById('biFavCustomName')?.value || '').trim();
+          if (cname) fd.append('custom_name', cname);
+          const up = await apiPost('upload_media', fd);
+          finalFav = up.url;
+        }
         const res = await apiPost('save_settings', {
           title: document.getElementById('biTitle').value.trim(),
-          description: document.getElementById('biDesc').value.trim()
+          description: document.getElementById('biDesc').value.trim(),
+          settings: {
+            favicon: finalFav,
+            lightbox_enabled: document.getElementById('biLightbox').checked ? 1 : 0
+          }
         });
         state.blog = res.blog;
         document.getElementById('currentBlogTitle').textContent = state.blog.title;
@@ -6093,7 +6352,7 @@
       { key: 'section_trash', label: 'Çöp Kutusu', desc: 'Silinen öğeleri geri yükleme veya kalıcı silme' }
     ];
     const settingsRows = [
-      { key: 'settings_basic', label: 'Ayarlar → Temel', desc: 'Blog bilgileri, site simgesi ve Lightbox' },
+      { key: 'settings_basic', label: 'Ayarlar → Temel', desc: 'Blog bilgileri (site simgesi, Lightbox), arama motoru görünürlüğü, Yakında modu ve okuyucu erişimi' },
       { key: 'settings_comments', label: 'Ayarlar → Yorumlar', desc: 'Yorum izinleri, denetim ve yorumcu engelleme' },
       { key: 'settings_security', label: 'Ayarlar → Gizlilik ve Güvenlik', desc: 'Yakında modu, korunan sistem dosyaları ve okuyucu erişimi' },
       { key: 'settings_urls', label: 'Ayarlar → Yayınlama, URL ve RSS', desc: 'Kalıcı bağlantılar, URL köprüleri ve RSS beslemesi' },

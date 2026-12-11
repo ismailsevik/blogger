@@ -36,10 +36,12 @@ if (file_exists(DATA_DIR . '/db_config.json') || file_exists(SQLITE_PATH)) {
     }
 }
 
+Database::tryLoadSqliteExtensions();
 $drivers = class_exists('PDO') ? PDO::getAvailableDrivers() : [];
 $hasPdoSqlite = in_array('sqlite', $drivers, true) || class_exists('Pdo\\Sqlite');
 $hasNativeSqlite3 = class_exists('SQLite3');
-$hasSqlite = $hasPdoSqlite || $hasNativeSqlite3;
+$hasNativeSqliteExt = $hasPdoSqlite || $hasNativeSqlite3;
+$hasSqlite = true; // Native pdo_sqlite/sqlite3 OR built-in Pure-PHP SQLite engine!
 
 $hasPdoMysql = in_array('mysql', $drivers, true);
 $hasMysqli = class_exists('mysqli');
@@ -68,25 +70,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['setup_driver'])) {
             : (DATA_DIR . '/blogger.sqlite');
         $newCfg['sqlite_path'] = $targetFile;
 
-        if (!$hasSqlite) {
-            $saveErr = 'Bu PHP kurulumunda pdo_sqlite veya sqlite3 eklentisi yüklü değil. Lütfen MySQL / MariaDB seçeneğini kullanın.';
-        } else {
-            try {
-                $testConn = Database::connectSqlite($targetFile);
-                $testConn->exec('CREATE TABLE IF NOT EXISTS _test_ok (id INTEGER)');
-                $testConn->exec('DROP TABLE _test_ok');
-                $testConn = null;
+        try {
+            $testConn = Database::connectSqlite($targetFile);
+            $testConn->exec('CREATE TABLE IF NOT EXISTS _test_ok (id INTEGER)');
+            $testConn->exec('DROP TABLE _test_ok');
+            $testConn = null;
 
-                if (!is_dir(DATA_DIR)) @mkdir(DATA_DIR, 0777, true);
-                if (@file_put_contents(DATA_DIR . '/db_config.json', json_encode($newCfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) === false) {
-                    $saveErr = 'data/db_config.json dosyası yazılamadı. data/ klasörünün yazma izinlerini kontrol edin.';
-                } else {
-                    header('Location: ?saved=1');
-                    exit;
-                }
-            } catch (Throwable $e) {
-                $saveErr = 'SQLite test hatası (' . $targetFile . '): ' . $e->getMessage() . ' — Android /sdcard kullanıyorsanız "Sistem Geçici Dizini" veya "MySQL" seçeneğini deneyin.';
+            if (!is_dir(DATA_DIR)) @mkdir(DATA_DIR, 0777, true);
+            if (@file_put_contents(DATA_DIR . '/db_config.json', json_encode($newCfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE)) === false) {
+                $saveErr = 'data/db_config.json dosyası yazılamadı. data/ klasörünün yazma izinlerini kontrol edin.';
+            } else {
+                header('Location: ?saved=1');
+                exit;
             }
+        } catch (Throwable $e) {
+            $saveErr = 'SQLite test hatası (' . $targetFile . '): ' . $e->getMessage() . ' — Android /sdcard kullanıyorsanız "Sistem Geçici Dizini" veya "MySQL" seçeneğini deneyin.';
         }
     } else {
         if (!$hasMysql) {
@@ -121,10 +119,11 @@ if (!empty($_GET['saved'])) {
     $saveMsg = 'Veritabanı yapılandırması kaydedildi ve test edildi!';
 }
 
-$activeSupported = (DB_DRIVER === 'mysql') ? $hasMysql : $hasSqlite;
+$activeSupported = (DB_DRIVER === 'mysql') ? $hasMysql : true;
 $availExts = array_values(array_filter([
     class_exists('Pdo\\Sqlite') ? 'Pdo\\Sqlite' : ($hasPdoSqlite ? 'pdo_sqlite' : null),
     $hasNativeSqlite3 ? 'sqlite3' : null,
+    !$hasNativeSqliteExt ? 'Dahili PHP SQLite Motoru' : null,
     $hasPdoMysql ? 'pdo_mysql' : null,
     $hasMysqli ? 'mysqli' : null,
 ]));
@@ -260,8 +259,8 @@ if ($activeSupported) {
         <div class="field">
             <label>Veritabanı Türü</label>
             <select name="setup_driver" id="setupDriver" onchange="toggleDbBoxes()">
-                <option value="mysql" <?= (DB_DRIVER === 'mysql' || (!$hasSqlite && $hasMysql)) ? 'selected' : '' ?>>MySQL / MariaDB <?= $hasMysql ? '(Kullanılabilir ✓)' : '(pdo_mysql yok)' ?></option>
-                <option value="sqlite" <?= (DB_DRIVER === 'sqlite' && $hasSqlite) ? 'selected' : '' ?>>SQLite <?= $hasSqlite ? '(Kullanılabilir ✓)' : '(pdo_sqlite yok)' ?></option>
+                <option value="mysql" <?= (DB_DRIVER === 'mysql') ? 'selected' : '' ?>>MySQL / MariaDB <?= $hasMysql ? '(Kullanılabilir ✓)' : '(pdo_mysql yok)' ?></option>
+                <option value="sqlite" <?= (DB_DRIVER === 'sqlite') ? 'selected' : '' ?>>SQLite <?= $hasNativeSqliteExt ? '(Kullanılabilir ✓)' : '(Kullanılabilir ✓ — Dahili PHP Motoru)' ?></option>
             </select>
         </div>
 

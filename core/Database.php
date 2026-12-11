@@ -4,11 +4,13 @@
  * Automatically supports (PHP 7.4 – PHP 8.5+):
  *   1. PHP 8.4+ Pdo\Sqlite & PDO SQLite (pdo_sqlite)
  *   2. Native SQLite3 extension (automatic fallback if pdo_sqlite is missing or fails!)
- *   3. PHP 8.4+ Pdo\Mysql & PDO MySQL (pdo_mysql)
- *   4. Native MySQLi extension (automatic fallback if pdo_mysql is missing!)
+ *   3. Zero-Extension Pure-PHP SQLite Engine (automatic fallback if both extensions are disabled!)
+ *   4. PHP 8.4+ Pdo\Mysql & PDO MySQL (pdo_mysql)
+ *   5. Native MySQLi extension (automatic fallback if pdo_mysql is missing!)
  */
 
 require_once __DIR__ . '/DbShims.php';
+require_once __DIR__ . '/PurePhpDb.php';
 
 class Database
 {
@@ -78,11 +80,35 @@ class Database
     }
 
     /**
-     * Connect to SQLite with full PHP 7.4 – PHP 8.5+ support (Pdo\Sqlite, PDO sqlite, or SQLite3 shim)
-     * and safe PRAGMA tuning for both standard hosting filesystems and Android /sdcard (FUSE).
+     * Try to dynamically load pdo_sqlite / sqlite3 if dl() is enabled in PHP.
+     */
+    public static function tryLoadSqliteExtensions(): void
+    {
+        $pdoDrivers = class_exists('PDO') ? PDO::getAvailableDrivers() : [];
+        if (in_array('sqlite', $pdoDrivers, true) || class_exists('Pdo\\Sqlite') || class_exists('SQLite3')) {
+            return;
+        }
+        if (function_exists('dl') && (bool)@ini_get('enable_dl')) {
+            $extDir = (string)@ini_get('extension_dir');
+            $cands = (PHP_OS_FAMILY === 'Windows')
+                ? ['php_pdo_sqlite.dll', 'php_sqlite3.dll']
+                : ['pdo_sqlite.so', 'sqlite3.so'];
+            foreach ($cands as $so) {
+                if ($extDir === '' || is_file(rtrim($extDir, '/\\') . DIRECTORY_SEPARATOR . $so)) {
+                    @dl($so);
+                }
+            }
+        }
+    }
+
+    /**
+     * Connect to SQLite with full PHP 7.4 – PHP 8.5+ support:
+     * Pdo\Sqlite / PDO sqlite -> native SQLite3 shim -> zero-extension PurePhpSqlitePdoShim.
      */
     public static function connectSqlite(string $sqliteFile)
     {
+        self::tryLoadSqliteExtensions();
+
         $sqliteDir = dirname($sqliteFile);
         if (!is_dir($sqliteDir)) {
             @mkdir($sqliteDir, 0777, true);
@@ -97,7 +123,6 @@ class Database
         $hasNativeSqlite3 = class_exists('SQLite3');
 
         $conn = null;
-        $pdoErr = null;
 
         if ($hasPdoSqlite) {
             try {
@@ -112,22 +137,21 @@ class Database
                 }
                 $conn = self::openPdo($dsn, null, null, $opts);
             } catch (Throwable $e) {
-                $pdoErr = $e;
-                if (!$hasNativeSqlite3) {
-                    throw $e;
-                }
+                $conn = null;
+            }
+        }
+
+        if ($conn === null && $hasNativeSqlite3) {
+            try {
+                $conn = new Sqlite3PdoShim($sqliteFile);
+            } catch (Throwable $e) {
+                $conn = null;
             }
         }
 
         if ($conn === null) {
-            if ($hasNativeSqlite3) {
-                $conn = new Sqlite3PdoShim($sqliteFile);
-            } else {
-                if ($pdoErr !== null) {
-                    throw $pdoErr;
-                }
-                throw new RuntimeException('PHP kurulumunda pdo_sqlite ve sqlite3 eklentileri yüklü değil. Kurulum Sihirbazından MySQL / MariaDB seçebilirsiniz.');
-            }
+            // Zero-extension Pure-PHP SQLite fallback (works on ANY PHP 7.4–8.5+ even without pdo_sqlite/sqlite3!)
+            $conn = new PurePhpSqlitePdoShim($sqliteFile);
         }
 
         self::configureSqlitePragmas($conn, $sqliteFile);
@@ -209,11 +233,12 @@ class Database
         }
         $drivers = class_exists('PDO') ? PDO::getAvailableDrivers() : [];
         $hasPdoSqlite = in_array('sqlite', $drivers, true) || class_exists('Pdo\\Sqlite');
-        $hasSqlite = $hasPdoSqlite || class_exists('SQLite3');
+        $hasSqlite = true;
         $hasMysql = in_array('mysql', $drivers, true) || class_exists('mysqli');
         $extList = array_values(array_filter([
             class_exists('Pdo\\Sqlite') ? 'Pdo\\Sqlite' : ($hasPdoSqlite ? 'pdo_sqlite' : null),
             class_exists('SQLite3') ? 'sqlite3' : null,
+            (!$hasPdoSqlite && !class_exists('SQLite3')) ? 'pure-php-sqlite' : null,
             in_array('mysql', $drivers, true) ? 'pdo_mysql' : null,
             class_exists('mysqli') ? 'mysqli' : null,
         ]));

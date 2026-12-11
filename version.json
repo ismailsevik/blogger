@@ -1,6 +1,6 @@
 {
-  "version": "1.0.7",
-  "build": 2026121101,
+  "version": "1.0.8",
+  "build": 2026121102,
   "released_at": "2026-12-11",
-  "notes": "Yorumlardan Abone Profili / Fotoğraf Ekle seçeneği kaldırıldı ve Ad Soyad zorunlu, E-posta ile Web sitesi opsiyonel yapıldı; Ayarlar → Temel bölümünden sayfa başına yayın sayısı satırı kaldırıldı; Çöp Kutusu silinenler listesi tek satırlı sade tasarımla yenilendi; SQLite bağlantısı ve yerel SQLite3 uyumluluk katmanı PHP 8.4/8.5+ (Pdo\\Sqlite, PDO::connect, rowCount/closeCursor) destekleyecek şekilde güncellendi."
+  "notes": "pdo_sqlite/sqlite3 eklentisi olmayan PHP 8.x kurulumları için sıfır eklentili dahili Pure-PHP SQLite motoru ve otomatik .sqlite ikili aktarım desteği eklendi; Ayarlar → Temel altına Arama motorlarında görünür anahtarı, Yakında modu ve Okuyucu erişimi taşındı, Site simgesi ve Lightbox Blog bilgileri altına alındı; Tema HTML Düzenleyici pencereleme + Blogger renkli sözdizimi vurgulaması ile kasmadan widget atlama özelliğine kavuştu; Blogger XML/ZIP tema içe aktarma ve şablon motoru (<style>/<script> içi b:* & skin değişkenleri, Label widget senkronizasyonu, v3 byline/OG meta, saf PHP ZIP desteği) geliştirildi."
 }

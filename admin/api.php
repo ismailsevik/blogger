@@ -148,26 +148,76 @@ function saveThemeSnapshot(array $blog, string $reason): void
     writeThemeHistory($blogId, $hist);
 }
 
+function readThemeZipEntriesMap(string $zipPath): ?array
+{
+    if (class_exists('ZipArchive')) {
+        $zip = new ZipArchive();
+        if ($zip->open($zipPath) === true) {
+            $map = [];
+            for ($zi = 0; $zi < $zip->numFiles; $zi++) {
+                $name = (string)$zip->getNameIndex($zi);
+                if ($name === '' || substr($name, -1) === '/' || strpos($name, '__MACOSX/') !== false) {
+                    continue;
+                }
+                $c = $zip->getFromIndex($zi);
+                if (is_string($c)) {
+                    $map[$name] = $c;
+                }
+            }
+            $zip->close();
+            return $map;
+        }
+    }
+    // Pure-PHP ZIP Central Directory fallback (works even without php-zip / ZipArchive!)
+    $bytes = @file_get_contents($zipPath);
+    if (!is_string($bytes) || strlen($bytes) < 22) {
+        return null;
+    }
+    $len = strlen($bytes);
+    $eocdPos = strrpos($bytes, "\x50\x4b\x05\x06");
+    if ($eocdPos === false || $eocdPos + 22 > $len) {
+        return null;
+    }
+    $eocd = unpack('vnum/vdisk/vcdDisk/vcdTotal/VcdSize/VcdOffset', substr($bytes, $eocdPos + 4, 16));
+    $pos = (int)$eocd['cdOffset'];
+    $cdTotal = (int)$eocd['cdTotal'];
+    $map = [];
+    for ($i = 0; $i < $cdTotal && $pos + 46 <= $len; $i++) {
+        if (substr($bytes, $pos, 4) !== "\x50\x4b\x01\x02") break;
+        $hdr = unpack('vver/vneed/vflag/vmethod/vtime/vdate/Vcrc/VcompSize/VuncompSize/vnameLen/vextraLen/vcommLen/vdisk/vintAttr/VextAttr/VlocalOff', substr($bytes, $pos + 4, 42));
+        $name = substr($bytes, $pos + 46, (int)$hdr['nameLen']);
+        $pos += 46 + (int)$hdr['nameLen'] + (int)$hdr['extraLen'] + (int)$hdr['commLen'];
+        if ($name === '' || substr($name, -1) === '/' || strpos($name, '__MACOSX/') !== false) continue;
+        $lOff = (int)$hdr['localOff'];
+        if ($lOff + 30 > $len || substr($bytes, $lOff, 4) !== "\x50\x4b\x03\x04") continue;
+        $lHdr = unpack('vnameLen/vextraLen', substr($bytes, $lOff + 26, 4));
+        $dataOff = $lOff + 30 + (int)$lHdr['nameLen'] + (int)$lHdr['extraLen'];
+        $compData = substr($bytes, $dataOff, (int)$hdr['compSize']);
+        $method = (int)$hdr['method'];
+        if ($method === 0) {
+            $map[$name] = $compData;
+        } elseif ($method === 8 && function_exists('gzinflate')) {
+            $inf = @gzinflate($compData);
+            if ($inf !== false) {
+                $map[$name] = $inf;
+            }
+        }
+    }
+    return $map;
+}
+
 function scanThemeZipEntries(string $zipPath): array
 {
-    if (!class_exists('ZipArchive')) {
-        return ['ok' => false, 'error' => 'Sunucuda PHP ZipArchive eklentisi etkin değil. Lütfen ZIP içindeki .xml dosyasını çıkarıp yükleyin.'];
-    }
-    $zip = new ZipArchive();
-    if ($zip->open($zipPath) !== true) {
+    $entries = readThemeZipEntriesMap($zipPath);
+    if ($entries === null) {
         return ['ok' => false, 'error' => 'ZIP arşivi açılamadı.'];
     }
     $candidates = [];
-    for ($zi = 0; $zi < $zip->numFiles; $zi++) {
-        $entryName = (string)$zip->getNameIndex($zi);
-        if (strpos($entryName, '__MACOSX/') !== false || substr($entryName, -1) === '/') {
-            continue;
-        }
+    foreach ($entries as $entryName => $content) {
         $eExt = strtolower(pathinfo($entryName, PATHINFO_EXTENSION));
         if (!in_array($eExt, ['xml', 'html', 'htm'], true)) {
             continue;
         }
-        $content = (string)$zip->getFromIndex($zi);
         if (trim($content) === '') continue;
         if (stripos($content, '<b:skin') === false && stripos($content, '<b:section') === false && stripos($content, '<feed') !== false) {
             continue;
@@ -195,7 +245,6 @@ function scanThemeZipEntries(string $zipPath): array
             'var_count' => $extData['var_count'] ?? 0,
         ];
     }
-    $zip->close();
     usort($candidates, function ($a, $b) {
         if ($b['score'] !== $a['score']) return $b['score'] - $a['score'];
         return $b['byte_size'] - $a['byte_size'];
@@ -1263,30 +1312,21 @@ switch ($action) {
             $sourceFile = $origFileName;
 
             if ($ext === 'zip') {
-                if (!class_exists('ZipArchive')) {
-                    jsonOut(['ok' => false, 'error' => 'Sunucuda PHP ZipArchive eklentisi etkin değil. Lütfen ZIP içindeki .xml dosyasını çıkarıp yükleyin.'], 400);
-                }
-                $zip = new ZipArchive();
-                if ($zip->open($_FILES['file']['tmp_name']) !== true) {
+                $zipMap = readThemeZipEntriesMap($_FILES['file']['tmp_name']);
+                if ($zipMap === null) {
                     jsonOut(['ok' => false, 'error' => 'ZIP arşivi açılamadı.'], 400);
                 }
                 $pickedContent = '';
                 $pickedName = '';
-                if ($wantedZipEntry !== '') {
-                    $c = $zip->getFromName($wantedZipEntry);
-                    if (is_string($c) && trim($c) !== '') {
-                        $pickedContent = $c;
-                        $pickedName = basename($wantedZipEntry);
-                    }
+                if ($wantedZipEntry !== '' && isset($zipMap[$wantedZipEntry]) && trim($zipMap[$wantedZipEntry]) !== '') {
+                    $pickedContent = $zipMap[$wantedZipEntry];
+                    $pickedName = basename($wantedZipEntry);
                 }
                 if ($pickedContent === '') {
                     $bestScore = -1;
-                    for ($zi = 0; $zi < $zip->numFiles; $zi++) {
-                        $entryName = (string)$zip->getNameIndex($zi);
-                        if (strpos($entryName, '__MACOSX/') !== false || substr($entryName, -1) === '/') continue;
+                    foreach ($zipMap as $entryName => $content) {
                         $eExt = strtolower(pathinfo($entryName, PATHINFO_EXTENSION));
                         if (!in_array($eExt, ['xml', 'html', 'htm'], true)) continue;
-                        $content = (string)$zip->getFromIndex($zi);
                         if (trim($content) === '') continue;
                         if (stripos($content, '<b:skin') === false && stripos($content, '<b:section') === false && stripos($content, '<feed') !== false) continue;
                         $score = ($eExt === 'xml' ? 10 : 0)
@@ -1301,7 +1341,6 @@ switch ($action) {
                         }
                     }
                 }
-                $zip->close();
                 if ($pickedContent === '') {
                     jsonOut(['ok' => false, 'error' => 'ZIP arşivi içinde geçerli bir Blogger XML tema dosyası bulunamadı.'], 400);
                 }
@@ -1605,34 +1644,34 @@ switch ($action) {
                 'comment_moderation' => 'settings_comments',
                 'comment_notify_email' => 'settings_comments',
                 'comment_form_message' => 'settings_comments',
-                'coming_soon_enabled' => 'settings_security',
-                'coming_soon_theme' => 'settings_security',
-                'coming_soon_badge' => 'settings_security',
-                'coming_soon_title' => 'settings_security',
-                'coming_soon_subtitle' => 'settings_security',
-                'coming_soon_accent' => 'settings_security',
-                'coming_soon_bg' => 'settings_security',
-                'coming_soon_date' => 'settings_security',
-                'coming_soon_countdown' => 'settings_security',
-                'coming_soon_footer' => 'settings_security',
-                'coming_soon_btn_text' => 'settings_security',
-                'coming_soon_btn_url' => 'settings_security',
-                'coming_soon_btn2_text' => 'settings_security',
-                'coming_soon_btn2_url' => 'settings_security',
-                'coming_soon_nav_btn_text' => 'settings_security',
-                'coming_soon_nav_btn_url' => 'settings_security',
-                'coming_soon_show_subscribe' => 'settings_security',
-                'coming_soon_subscribe_placeholder' => 'settings_security',
-                'coming_soon_subscribe_btn' => 'settings_security',
-                'coming_soon_email' => 'settings_security',
-                'search_visible' => 'settings_seo',
+                'coming_soon_enabled' => 'settings_basic',
+                'coming_soon_theme' => 'settings_basic',
+                'coming_soon_badge' => 'settings_basic',
+                'coming_soon_title' => 'settings_basic',
+                'coming_soon_subtitle' => 'settings_basic',
+                'coming_soon_accent' => 'settings_basic',
+                'coming_soon_bg' => 'settings_basic',
+                'coming_soon_date' => 'settings_basic',
+                'coming_soon_countdown' => 'settings_basic',
+                'coming_soon_footer' => 'settings_basic',
+                'coming_soon_btn_text' => 'settings_basic',
+                'coming_soon_btn_url' => 'settings_basic',
+                'coming_soon_btn2_text' => 'settings_basic',
+                'coming_soon_btn2_url' => 'settings_basic',
+                'coming_soon_nav_btn_text' => 'settings_basic',
+                'coming_soon_nav_btn_url' => 'settings_basic',
+                'coming_soon_show_subscribe' => 'settings_basic',
+                'coming_soon_subscribe_placeholder' => 'settings_basic',
+                'coming_soon_subscribe_btn' => 'settings_basic',
+                'coming_soon_email' => 'settings_basic',
+                'search_visible' => 'settings_basic',
                 'protect_sensitive_files' => 'settings_security',
                 'https_enabled' => 'settings_security',
                 'https_redirect' => 'settings_security',
                 'https_hsts' => 'settings_security',
                 'protected_files_list' => 'settings_security',
                 'protected_custom_urls' => 'settings_security',
-                'reader_access' => 'settings_security',
+                'reader_access' => 'settings_basic',
                 'permalink_structure' => 'settings_urls',
                 'permalink_custom_pattern' => 'settings_urls',
                 'page_permalink_structure' => 'settings_urls',

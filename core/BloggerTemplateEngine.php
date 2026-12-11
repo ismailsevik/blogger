@@ -169,7 +169,7 @@ class BloggerTemplateEngine
 
         // 7. Render every <b:section> (preserving exact XML structure & running each widget's <b:includable>!)
         // First evaluate outer template structure (b:if, b:switch, b:class, b:attr, b:section, b:widget, data:*, expr:*)
-        $html = self::renderOuterDocument($html, $globalData, $dbBySection, $dbByBloggerId, $ctx);
+        $html = self::renderOuterDocument($html, $globalData, $dbBySection, $dbByBloggerId, $ctx, $vars);
 
         // 8. Merge any <!--__B_CLASS:...__--> and <!--__B_ATTR:...__--> markers onto their parent HTML elements
         $html = self::applyElementDirectives($html);
@@ -248,7 +248,7 @@ class BloggerTemplateEngine
     /**
      * Render outer document: protects outer <script>/<style>, evaluates <b:section>/<b:widget> and outer Blogger tags.
      */
-    private static function renderOuterDocument(string $html, array $globalData, array $dbBySection, array $dbByBloggerId, array $ctx): string
+    private static function renderOuterDocument(string $html, array $globalData, array $dbBySection, array $dbByBloggerId, array $ctx, array $skinVars = []): string
     {
         // Protect outer <style> tags (like compiled blogger-skin) and outer <script> tags outside <b:section>
         // Wait: we must NOT protect <b:section> internals because scripts inside <b:includable> need template evaluation first!
@@ -302,13 +302,14 @@ class BloggerTemplateEngine
         // Evaluate outer Blogger tags (<b:if>, <b:switch>, <b:with>, <b:class>, <b:attr>, <b:tag>, <data:*/>, expr:*)
         $out = self::evalTemplate($out, $globalData, [], 'Common');
 
-        // Restore outer <style> and <script> (resolving any <data:*/> inside them)
+        // Restore outer <style> and <script> (evaluating <b:if>/<b:eval>/<b:include>/<data:*/> and $(skin.vars) safely!)
         if (!empty($protected)) {
             foreach ($protected as $tok => $rawBlock) {
-                if (stripos($rawBlock, '<data:') !== false) {
-                    $rawBlock = preg_replace_callback('/<data:([a-zA-Z0-9_.-]+)\s*\/?>/i', function ($m) use ($globalData) {
-                        return self::stringify(self::resolvePath($m[1], $globalData));
-                    }, $rawBlock);
+                if (stripos($rawBlock, '<b:') !== false || stripos($rawBlock, '<data:') !== false) {
+                    $rawBlock = self::evalRawBlockBloggerTags($rawBlock, $globalData, [], 'Common');
+                }
+                if (!empty($skinVars) && stripos($rawBlock, '<style') === 0 && (strpos($rawBlock, '$(') !== false || strpos($rawBlock, '$') !== false)) {
+                    $rawBlock = self::resolveSkinVarsInCss($rawBlock, $skinVars);
                 }
                 $out = str_replace($tok, $rawBlock, $out);
             }
@@ -329,6 +330,130 @@ class BloggerTemplateEngine
     }
 
     /**
+     * Evaluate ONLY Blogger tags (<b:if>, <b:switch>, <b:loop>, <b:with>, <b:eval>, <b:include>, <b:comment>, <data:path/>)
+     * inside raw <script> or <style> blocks without touching JavaScript `<`/`>` operators or CSS combinators.
+     */
+    private static function evalRawBlockBloggerTags(string $raw, array $scope, array $includables, string $widgetType): string
+    {
+        if (stripos($raw, '<b:') === false && stripos($raw, '<data:') === false) {
+            return $raw;
+        }
+        $out = '';
+        $pos = 0;
+        $len = strlen($raw);
+        while ($pos < $len) {
+            $nextB = stripos($raw, '<b:', $pos);
+            $nextD = stripos($raw, '<data:', $pos);
+            if ($nextB === false && $nextD === false) {
+                $out .= substr($raw, $pos);
+                break;
+            }
+            $lt = ($nextB === false) ? $nextD : (($nextD === false) ? $nextB : min($nextB, $nextD));
+            if ($lt > $pos) {
+                $out .= substr($raw, $pos, $lt - $pos);
+            }
+            if ($lt === $nextD) {
+                $gt = strpos($raw, '>', $lt + 6);
+                if ($gt === false) {
+                    $out .= substr($raw, $lt, 6);
+                    $pos = $lt + 6;
+                    continue;
+                }
+                $path = trim(rtrim(substr($raw, $lt + 6, $gt - ($lt + 6)), '/'));
+                $val = self::resolvePath($path, $scope);
+                $out .= self::outputDataValue($path, $val);
+                $pos = $gt + 1;
+                continue;
+            }
+            $tag = self::parseOpenTag($raw, $lt);
+            if (!$tag) {
+                $out .= '<b:';
+                $pos = $lt + 3;
+                continue;
+            }
+            $bName = strtolower($tag['name']);
+            $attrs = $tag['attrs'];
+            $nextPos = $tag['end'];
+            if ($bName === 'b:comment') {
+                if (!$tag['self_closing']) {
+                    $close = self::findMatchingClose($raw, $tag['end'], 'b:comment');
+                    if ($close) $nextPos = $close[1];
+                }
+            } elseif ($bName === 'b:if') {
+                $inner = '';
+                if (!$tag['self_closing']) {
+                    $close = self::findMatchingClose($raw, $tag['end'], 'b:if');
+                    if ($close) {
+                        $inner = substr($raw, $tag['end'], $close[0] - $tag['end']);
+                        $nextPos = $close[1];
+                    }
+                }
+                $out .= self::execBIf($attrs['cond'] ?? '', $inner, $scope, $includables, $widgetType);
+            } elseif ($bName === 'b:switch') {
+                $inner = '';
+                if (!$tag['self_closing']) {
+                    $close = self::findMatchingClose($raw, $tag['end'], 'b:switch');
+                    if ($close) {
+                        $inner = substr($raw, $tag['end'], $close[0] - $tag['end']);
+                        $nextPos = $close[1];
+                    }
+                }
+                $out .= self::execBSwitch($attrs['var'] ?? '', $inner, $scope, $includables, $widgetType);
+            } elseif ($bName === 'b:loop') {
+                $inner = '';
+                if (!$tag['self_closing']) {
+                    $close = self::findMatchingClose($raw, $tag['end'], 'b:loop');
+                    if ($close) {
+                        $inner = substr($raw, $tag['end'], $close[0] - $tag['end']);
+                        $nextPos = $close[1];
+                    }
+                }
+                $out .= self::execBLoop($attrs, $inner, $scope, $includables, $widgetType);
+            } elseif ($bName === 'b:with') {
+                $inner = '';
+                if (!$tag['self_closing']) {
+                    $close = self::findMatchingClose($raw, $tag['end'], 'b:with');
+                    if ($close) {
+                        $inner = substr($raw, $tag['end'], $close[0] - $tag['end']);
+                        $nextPos = $close[1];
+                    }
+                }
+                $varName = trim((string)($attrs['var'] ?? ''));
+                $childScope = $scope;
+                if ($varName !== '') {
+                    $childScope[$varName] = self::evalExpr((string)($attrs['value'] ?? ''), $scope);
+                }
+                $out .= self::evalRawBlockBloggerTags($inner, $childScope, $includables, $widgetType);
+            } elseif ($bName === 'b:eval') {
+                if (!$tag['self_closing']) {
+                    $close = self::findMatchingClose($raw, $tag['end'], 'b:eval');
+                    if ($close) $nextPos = $close[1];
+                }
+                $out .= self::stringify(self::evalExpr((string)($attrs['expr'] ?? ''), $scope));
+            } elseif ($bName === 'b:include') {
+                if (!$tag['self_closing']) {
+                    $close = self::findMatchingClose($raw, $tag['end'], 'b:include');
+                    if ($close) $nextPos = $close[1];
+                }
+                $cond = $attrs['cond'] ?? null;
+                if ($cond === null || self::isTruthy(self::evalExpr($cond, $scope))) {
+                    $incName = isset($attrs['expr:name'])
+                        ? self::stringify(self::evalExpr($attrs['expr:name'], $scope))
+                        : trim((string)($attrs['name'] ?? ''));
+                    $incData = isset($attrs['data']) ? self::evalIncludeData($attrs['data'], $scope) : null;
+                    if ($incName !== '') {
+                        $isSuper = (stripos($incName, 'super.') === 0);
+                        $realName = $isSuper ? substr($incName, 6) : $incName;
+                        $out .= self::invokeIncludable($realName, $incData, $scope, $includables, $widgetType, $isSuper);
+                    }
+                }
+            }
+            $pos = $nextPos;
+        }
+        return $out;
+    }
+
+    /**
      * Render a single <b:section> with all its XML widgets (synced with Layout DB edits) + any user-added DB widgets.
      */
     private static function renderSection(array $secAttrs, string $secInner, array $globalData, array $dbBySection, array $dbByBloggerId, array $ctx): string
@@ -340,9 +465,13 @@ class BloggerTemplateEngine
         }
 
         $blog = $ctx['blog'];
-        $rawId = trim((string)($secAttrs['id'] ?? ''));
+        $rawId = isset($secAttrs['expr:id'])
+            ? trim(self::stringify(self::evalExpr((string)$secAttrs['expr:id'], $globalData)))
+            : trim((string)($secAttrs['id'] ?? ''));
         $secKey = substr(strtolower(preg_replace('/[^a-zA-Z0-9_-]/', '', $rawId)), 0, 48);
-        $cls = trim((string)($secAttrs['class'] ?? ''));
+        $cls = isset($secAttrs['expr:class'])
+            ? trim(self::stringify(self::evalExpr((string)$secAttrs['expr:class'], $globalData)))
+            : trim((string)($secAttrs['class'] ?? ''));
         $tagName = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', (string)($secAttrs['tag'] ?? 'div')));
         $validSectionTags = ['div', 'section', 'header', 'footer', 'nav', 'aside', 'main', 'article'];
         if (!in_array($tagName, $validSectionTags, true)) {
@@ -751,19 +880,31 @@ class BloggerTemplateEngine
                 continue;
             }
 
-            // Regular HTML tag: evaluate any expr:* attributes on it!
+            // Regular HTML tag: protect <script>/<style> bodies from HTML parsing while still evaluating Blogger tags inside them!
             $htmlTag = self::parseOpenTag($tpl, $lt);
             if (!$htmlTag) {
                 $out .= '<';
                 $pos = $lt + 1;
                 continue;
             }
+            $hTagLower = strtolower($htmlTag['name']);
             $rawTagStr = substr($tpl, $lt, $htmlTag['end'] - $lt);
-            if (stripos($rawTagStr, 'expr:') !== false) {
-                $out .= self::evalHtmlTagExprAttrs($htmlTag, $scope);
-            } else {
-                $out .= $rawTagStr;
+            $openOut = (stripos($rawTagStr, 'expr:') !== false)
+                ? self::evalHtmlTagExprAttrs($htmlTag, $scope)
+                : $rawTagStr;
+
+            if (($hTagLower === 'script' || $hTagLower === 'style') && !$htmlTag['self_closing']) {
+                $closeRaw = self::findMatchingClose($tpl, $htmlTag['end'], $hTagLower);
+                if ($closeRaw) {
+                    $rawBody = substr($tpl, $htmlTag['end'], $closeRaw[0] - $htmlTag['end']);
+                    $evalBody = self::evalRawBlockBloggerTags($rawBody, $scope, $includables, $widgetType);
+                    $out .= $openOut . $evalBody . '</' . $htmlTag['name'] . '>';
+                    $pos = $closeRaw[1];
+                    continue;
+                }
             }
+
+            $out .= $openOut;
             $pos = $htmlTag['end'];
         }
 
@@ -1208,7 +1349,24 @@ class BloggerTemplateEngine
         }
 
         if ($n === 'footerbylines') {
-            return '';
+            $p = $scope['post'] ?? [];
+            $lbls = (array)($p['labels'] ?? []);
+            if (empty($lbls)) return '';
+            return '<div class="post-footer-line post-footer-line-1">' . self::invokeBuiltinIncludable('postLabels', $scope, $includables, $widgetType) . '</div>';
+        }
+
+        if ($n === 'opengraphmetadata') {
+            $ogTitle = self::stringify(self::resolvePath('view.title', $scope)) ?: self::stringify(self::resolvePath('blog.title', $scope));
+            $ogDesc = self::stringify(self::resolvePath('view.description', $scope)) ?: self::stringify(self::resolvePath('blog.metaDescription', $scope));
+            $ogUrl = self::stringify(self::resolvePath('view.url.canonical', $scope)) ?: self::stringify(self::resolvePath('blog.url', $scope));
+            $ogImg = self::stringify(self::resolvePath('view.featuredImage', $scope)) ?: self::stringify(self::resolvePath('blog.postImageUrl', $scope));
+            $ogType = !empty($scope['view']['isSingleItem']) ? 'article' : 'website';
+            $meta = '<meta property="og:type" content="' . $ogType . '">' . "\n"
+                . '<meta property="og:title" content="' . Helpers::e($ogTitle) . '">' . "\n"
+                . ($ogDesc !== '' ? '<meta property="og:description" content="' . Helpers::e(self::cut(strip_tags($ogDesc), 160)) . '">' . "\n" : '')
+                . ($ogUrl !== '' ? '<meta property="og:url" content="' . Helpers::e($ogUrl) . '">' . "\n" : '')
+                . ($ogImg !== '' ? '<meta property="og:image" content="' . Helpers::e($ogImg) . '">' . "\n" : '');
+            return $meta;
         }
 
         if ($n === 'title' && $wt === 'header') {
@@ -2999,9 +3157,18 @@ class BloggerTemplateEngine
                 'searchUrl' => $searchUrl,
                 'pageType' => $pageType,
                 'language' => $lang,
-                'locale' => ['__val' => $lang, 'language' => $lang, 'country' => ''],
+                'locale' => [
+                    '__val' => $lang,
+                    'language' => $lang,
+                    'country' => '',
+                    'languageAlignment' => 'left',
+                    'languageDirection' => 'ltr',
+                ],
                 'localeUnderscore' => $lang,
                 'languageDirection' => 'ltr',
+                'mobileClass' => '',
+                'isPrivate' => (Blog::setting($blog, 'reader_access', 'public') === 'private'),
+                'isPrivateBlog' => (Blog::setting($blog, 'reader_access', 'public') === 'private'),
                 'encoding' => 'UTF-8',
                 'blogId' => (string)$blog['id'],
                 'blogspotFaviconUrl' => $faviconUrl,
@@ -3352,10 +3519,13 @@ class BloggerTemplateEngine
                 'timestamp' => ['name' => 'timestamp', 'label' => ''],
                 'comments' => ['name' => 'comments', 'label' => 'Yorumlar'],
                 'author' => ['name' => 'author', 'label' => 'Yazar:'],
+                'labels' => ['name' => 'labels', 'label' => 'Kategoriler:'],
                 'share' => ['name' => 'share', 'label' => 'Paylaş'],
                 'location' => ['name' => 'location', 'label' => 'Konum:'],
                 'icons' => ['name' => 'icons', 'label' => ''],
             ];
+            $data['headerByline'] = ['items' => [['name' => 'author', 'label' => ''], ['name' => 'timestamp', 'label' => '']]];
+            $data['footerBylines'] = [['items' => [['name' => 'labels', 'label' => 'Kategoriler:'], ['name' => 'share', 'label' => '']]]];
         } elseif ($wt === 'pagelist') {
             $curPath = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/';
             $homeHref = Helpers::blogUrl($blog);
@@ -3684,15 +3854,32 @@ class BloggerTemplateEngine
             }, $css);
             $css = preg_replace('/<(?:Variable|Group)\b[^>]*\/?>/i', '', $css);
             if (!empty($vars)) {
-                uksort($vars, function ($a, $b) {
-                    return strlen($b) - strlen($a);
-                });
-                foreach ($vars as $k => $v) {
-                    $css = str_replace(['$(' . $k . ')', '$' . $k], $v, $css);
-                }
+                $css = self::resolveSkinVarsInCss($css, $vars);
             }
             return "<style class=\"blogger-skin\">\n" . $css . "\n</style>";
         }, $html);
+    }
+
+    private static function resolveSkinVarsInCss(string $css, array $vars): string
+    {
+        if (empty($vars)) {
+            return $css;
+        }
+        // First replace $(var.name) syntax cleanly
+        $css = preg_replace_callback('/\$\(([a-zA-Z0-9_.-]+)\)/', function ($m) use ($vars) {
+            return array_key_exists($m[1], $vars) ? $vars[$m[1]] : $m[0];
+        }, $css);
+        // Then replace bare $var.name tokens with word-boundary safety (longest keys first)
+        if (strpos($css, '$') !== false) {
+            uksort($vars, function ($a, $b) {
+                return strlen($b) - strlen($a);
+            });
+            foreach ($vars as $k => $v) {
+                if (strpos($css, '$' . $k) === false) continue;
+                $css = preg_replace('/\$' . preg_quote($k, '/') . '(?![a-zA-Z0-9_.-])/', strtr($v, ['\\' => '\\\\', '$' => '\\$']), $css);
+            }
+        }
+        return $css;
     }
 
     // ==================== TAG PARSING & HTML5 NORMALIZATION ====================
@@ -5135,7 +5322,7 @@ class BloggerTemplateEngine
             foreach (self::extractWidgetsRaw($sec['inner']) as $w) {
                 $wAttrs = $w['attrs'];
                 $rawType = strtolower(trim((string)($wAttrs['type'] ?? '')));
-                if (in_array($rawType, ['blog', 'header', 'label', 'navbar', 'reportabuse'], true)) {
+                if (in_array($rawType, ['blog', 'header', 'navbar', 'reportabuse'], true)) {
                     continue;
                 }
                 $mapped = self::mapBloggerWidgetType($rawType);
