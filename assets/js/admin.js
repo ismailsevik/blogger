@@ -4338,13 +4338,14 @@
       const saveBtn = document.getElementById('ehSaveBtn');
 
       // Windowed Virtualized Editor State (zero lag even on 10,000+ line Blogger XML themes!)
-      const LINE_H = 20;
+      const LINE_H = 19;
       const FULL_THRESHOLD = 360;
       const WINDOW_LINES = 220;
       const SHIFT_STEP = 100;
       const EDGE_LINES = 10;
 
       let allLines = rawXml.replace(/\r\n?/g, '\n').split('\n');
+      let lineStates = new Uint8Array(allLines.length);
       let winStart = 0;
       let winEnd = allLines.length <= FULL_THRESHOLD ? allLines.length : Math.min(allLines.length, WINDOW_LINES);
       let activeLine = 1;
@@ -4355,7 +4356,69 @@
       let isShifting = false;
       let hlTimer = null;
 
-      // Fast Blogger-style XML/HTML/CSS syntax highlighter (capped per-line so giant minified CSS lines stay <1ms)
+      // Fast per-line context map (0=HTML, 1=CSS inside <b:skin>/<b:template-skin>/<style>, |4=inside /*..*/, |8=inside <!--..-->)
+      const computeLineStates = () => {
+        const len = allLines.length;
+        const st = new Uint8Array(len);
+        let inCss = false;
+        let inCssCom = false;
+        let inHtmlCom = false;
+        for (let i = 0; i < len; i++) {
+          st[i] = (inCss ? 1 : 0) | (inCssCom ? 4 : 0) | (inHtmlCom ? 8 : 0);
+          const ln = allLines[i];
+          if (!ln) continue;
+          const low = ln.toLowerCase();
+          if (!inCss) {
+            if (inHtmlCom) {
+              if (low.includes('-->')) inHtmlCom = false;
+            } else {
+              const oc = low.lastIndexOf('<!--');
+              const cc = low.lastIndexOf('-->');
+              if (oc !== -1 && oc > cc) inHtmlCom = true;
+            }
+            if (!inHtmlCom) {
+              const openSkin = /<(?:b:skin|b:template-skin|style)(?:\s[^>]*)?>/i.exec(ln);
+              if (openSkin) {
+                const afterOpen = low.slice(openSkin.index + openSkin[0].length);
+                if (!/<\/(?:b:skin|b:template-skin|style)\s*>/i.test(afterOpen)) {
+                  inCss = true;
+                  const ocm = afterOpen.lastIndexOf('/*');
+                  const ccm = afterOpen.lastIndexOf('*/');
+                  if (ocm !== -1 && ocm > ccm) inCssCom = true;
+                }
+              }
+            }
+          } else {
+            const closeSkin = /<\/(?:b:skin|b:template-skin|style)\s*>/i.exec(ln);
+            if (closeSkin) {
+              inCss = false;
+              inCssCom = false;
+            } else {
+              let p = 0;
+              while (p < ln.length) {
+                if (inCssCom) {
+                  const endC = ln.indexOf('*/', p);
+                  if (endC === -1) break;
+                  inCssCom = false;
+                  p = endC + 2;
+                } else {
+                  const stC = ln.indexOf('/*', p);
+                  if (stC === -1) break;
+                  const endC = ln.indexOf('*/', stC + 2);
+                  if (endC === -1) {
+                    inCssCom = true;
+                    break;
+                  }
+                  p = endC + 2;
+                }
+              }
+            }
+          }
+        }
+        lineStates = st;
+      };
+
+      // Fast Blogger-style XML/HTML + CSS syntax highlighter (capped per-line so giant minified CSS lines stay <1ms)
       const escHl = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const highlightAttrs = (raw) => raw.replace(
         /(\s+)((?:expr:|b:|xmlns:)?[a-zA-Z0-9_:-]+)(\s*=\s*)("[^"]*"|'[^']*')/g,
@@ -4366,11 +4429,103 @@
         }
       );
 
-      const highlightBloggerLine = (line) => {
+      const highlightCssValue = (val) => {
+        const valRe = /("[^"]*"|'[^']*'|\/\*[\s\S]*?(?:\*\/|$)|\$\([a-zA-Z0-9_.-]+\)|\$[a-zA-Z0-9_.-]+|!important\b|#[0-9a-fA-F]{3,8}\b|\b(?:url|var|calc|rgba?|hsla?|linear-gradient|radial-gradient|clamp|min|max|repeat|minmax|translate3d|translateX|translateY|scale|rotate)(?=\s*\()|-?\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|vmin|vmax|ch|s|ms|deg|fr)?\b|\b(?:none|auto|inherit|initial|unset|block|inline|inline-block|inline-flex|flex|grid|table|relative|absolute|fixed|sticky|static|hidden|visible|scroll|clip|solid|dashed|dotted|transparent|currentColor|center|left|right|top|bottom|nowrap|wrap|pointer|default|bold|normal|italic|cover|contain|both|all|ease|ease-in|ease-out|ease-in-out|linear|space-between|space-around|flex-start|flex-end|stretch|column|row|border-box)\b)/gi;
+        let out = '';
+        let last = 0;
+        let m;
+        while ((m = valRe.exec(val)) !== null) {
+          if (m.index > last) out += escHl(val.slice(last, m.index));
+          const t = m[0];
+          if (t.startsWith('/*')) out += `<span class="hl-com">${escHl(t)}</span>`;
+          else if (t[0] === '"' || t[0] === "'") out += `<span class="hl-str">${escHl(t)}</span>`;
+          else if (t[0] === '$') out += `<span class="hl-var">${escHl(t)}</span>`;
+          else if (/^!important$/i.test(t)) out += `<span class="hl-css-imp">${escHl(t)}</span>`;
+          else if (t[0] === '#') out += `<span class="hl-css-color">${escHl(t)}</span>`;
+          else if (/^-?\d/.test(t)) out += `<span class="hl-num">${escHl(t)}</span>`;
+          else if (val[valRe.lastIndex] === '(') out += `<span class="hl-css-fn">${escHl(t)}</span>`;
+          else out += `<span class="hl-kw">${escHl(t)}</span>`;
+          last = valRe.lastIndex;
+        }
+        if (last < val.length) out += escHl(val.slice(last));
+        return out;
+      };
+
+      const highlightCssSegment = (seg) => {
+        if (!seg) return '';
+        const cssRe = /(\/\*[\s\S]*?(?:\*\/|$)|<!\[CDATA\[|\]\]>|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|@[a-zA-Z-]+|\$\([a-zA-Z0-9_.-]+\)|"[^"]*"|'[^']*'|((?:--|[a-zA-Z-])[a-zA-Z0-9_-]*)(\s*:\s*)([^;{}]+)(?=[;}]|$)|([.#][a-zA-Z0-9_-]+|:{1,2}[a-zA-Z0-9_-]+)|[{}();])/g;
+        let out = '';
+        let last = 0;
+        let m;
+        while ((m = cssRe.exec(seg)) !== null) {
+          if (m.index > last) out += escHl(seg.slice(last, m.index));
+          const tok = m[0];
+          if (tok.startsWith('/*') || tok === '<![CDATA[' || tok === ']]>') {
+            out += `<span class="hl-com">${escHl(tok)}</span>`;
+          } else if (tok.startsWith('<')) {
+            const tm = tok.match(/^(<\/?)([a-zA-Z0-9_:.-]+)([\s\S]*?)(\/?>)$/);
+            if (tm) {
+              const attrHtml = tm[3] ? highlightAttrs(tm[3]) : '';
+              out += `<span class="hl-btag">${escHl(tm[1] + tm[2])}</span>${attrHtml}<span class="hl-btag">${escHl(tm[4])}</span>`;
+            } else {
+              out += escHl(tok);
+            }
+          } else if (tok[0] === '@') {
+            out += `<span class="hl-css-at">${escHl(tok)}</span>`;
+          } else if (tok.startsWith('$(')) {
+            out += `<span class="hl-var">${escHl(tok)}</span>`;
+          } else if (tok[0] === '"' || tok[0] === "'") {
+            out += `<span class="hl-str">${escHl(tok)}</span>`;
+          } else if (m[2] !== undefined) {
+            if (m[3] === ':' && /,\s*$/.test(m[4])) {
+              out += `${escHl(m[2])}<span class="hl-css-sel">${escHl(m[3] + m[4].replace(/,\s*$/, ''))}</span><span class="hl-punc">,</span>`;
+            } else {
+              // CSS property: value
+              out += `<span class="hl-css-prop">${escHl(m[2])}</span><span class="hl-punc">${escHl(m[3])}</span>${highlightCssValue(m[4])}`;
+            }
+          } else if (m[5] !== undefined) {
+            out += `<span class="hl-css-sel">${escHl(m[5])}</span>`;
+          } else if (tok.length === 1 && '{}();'.includes(tok)) {
+            out += `<span class="hl-punc">${escHl(tok)}</span>`;
+          } else {
+            out += escHl(tok);
+          }
+          last = cssRe.lastIndex;
+        }
+        if (last < seg.length) out += escHl(seg.slice(last));
+        return out;
+      };
+
+      const highlightCssLine = (line, startInCom) => {
         if (!line) return ' ';
         const MAX_HL = 3200;
         const head = line.length > MAX_HL ? line.slice(0, MAX_HL) : line;
         const tail = line.length > MAX_HL ? escHl(line.slice(MAX_HL)) : '';
+        // If this line closes </b:skin>, </b:template-skin>, or </style>, split around the closing tag
+        const closeM = /<\/(?:b:skin|b:template-skin|style)\s*>/i.exec(head);
+        if (closeM) {
+          const before = head.slice(0, closeM.index);
+          const tagStr = closeM[0];
+          const after = head.slice(closeM.index + tagStr.length);
+          const isB = /^<\/b:/i.test(tagStr);
+          return (before ? highlightCssLine(before, startInCom) : '')
+            + `<span class="${isB ? 'hl-btag' : 'hl-tag'}">${escHl(tagStr)}</span>`
+            + (after ? highlightHtmlSegment(after) : '')
+            + tail;
+        }
+        if (startInCom) {
+          const endIdx = head.indexOf('*/');
+          if (endIdx === -1) {
+            return `<span class="hl-com">${escHl(head)}</span>${tail}`;
+          }
+          const comPart = head.slice(0, endIdx + 2);
+          const restPart = head.slice(endIdx + 2);
+          return `<span class="hl-com">${escHl(comPart)}</span>` + highlightCssSegment(restPart) + tail;
+        }
+        return highlightCssSegment(head) + tail;
+      };
+
+      const highlightHtmlSegment = (head) => {
         const tokenRe = /(<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|\/\*[\s\S]*?(?:\*\/|$)|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|<\/?[a-zA-Z!][a-zA-Z0-9_:-]*(?:\s[^>]*)?\/?>|\$\([a-zA-Z0-9_.-]+\))/g;
         let out = '';
         let last = 0;
@@ -4402,7 +4557,41 @@
         if (last < head.length) {
           out += escHl(head.slice(last));
         }
-        return out + tail;
+        return out;
+      };
+
+      const highlightBloggerLine = (line, stFlags = 0) => {
+        if (!line) return ' ';
+        const isCss = (stFlags & 1) !== 0;
+        const inCssCom = (stFlags & 4) !== 0;
+        const inHtmlCom = (stFlags & 8) !== 0;
+        if (isCss) {
+          return highlightCssLine(line, inCssCom);
+        }
+        const MAX_HL = 3200;
+        const head = line.length > MAX_HL ? line.slice(0, MAX_HL) : line;
+        const tail = line.length > MAX_HL ? escHl(line.slice(MAX_HL)) : '';
+        if (inHtmlCom) {
+          const endC = head.indexOf('-->');
+          if (endC === -1) return `<span class="hl-com">${escHl(head)}</span>${tail}`;
+          return `<span class="hl-com">${escHl(head.slice(0, endC + 3))}</span>` + highlightHtmlSegment(head.slice(endC + 3)) + tail;
+        }
+        // Handle single-line <style>...</style> or <b:skin>...</b:skin> cleanly
+        const inlineStyleM = /(<(?:style|b:skin|b:template-skin)(?:\s[^>]*)?>)([\s\S]*?)(<\/(?:style|b:skin|b:template-skin)\s*>|$)/i.exec(head);
+        if (inlineStyleM) {
+          const pre = head.slice(0, inlineStyleM.index);
+          const openTag = inlineStyleM[1];
+          const cssInner = inlineStyleM[2];
+          const closeTag = inlineStyleM[3];
+          const post = head.slice(inlineStyleM.index + inlineStyleM[0].length);
+          return (pre ? highlightHtmlSegment(pre) : '')
+            + highlightHtmlSegment(openTag)
+            + (cssInner ? highlightCssSegment(cssInner) : '')
+            + (closeTag ? highlightHtmlSegment(closeTag) : '')
+            + (post ? highlightHtmlSegment(post) : '')
+            + tail;
+        }
+        return highlightHtmlSegment(head) + tail;
       };
 
       const updateMeta = () => {
@@ -4419,6 +4608,7 @@
         const curWinLines = area.value.replace(/\r\n?/g, '\n').split('\n');
         allLines.splice(winStart, winEnd - winStart, ...curWinLines);
         winEnd = winStart + curWinLines.length;
+        computeLineStates();
       };
 
       const syncScrollTransforms = () => {
@@ -4433,15 +4623,18 @@
         const hlParts = new Array(winSlice.length);
         const gutParts = new Array(winSlice.length);
         for (let i = 0; i < winSlice.length; i++) {
-          const ln = winStart + i + 1;
+          const absIdx = winStart + i;
+          const ln = absIdx + 1;
           const act = (ln === activeLine) ? ' is-active' : '';
           gutParts[i] = `<div class="html-ed-ln${act}">${ln}</div>`;
-          hlParts[i] = `<span class="html-ed-hl-line${act}">${highlightBloggerLine(winSlice[i])}</span>`;
+          hlParts[i] = `<span class="html-ed-hl-line${act}">${highlightBloggerLine(winSlice[i], lineStates[absIdx] || 0)}</span>`;
         }
         gutterInner.innerHTML = gutParts.join('');
         hlEl.innerHTML = hlParts.join('');
         syncScrollTransforms();
       };
+
+      computeLineStates();
 
       const loadWindow = (startIdx, focusRelLine = -1, selCol = 0, selLen = 0) => {
         const total = allLines.length;
@@ -4770,9 +4963,19 @@
           ${ico('edit')}
           <div class="setting-info">
             <div class="setting-label">Blog bilgileri</div>
-            <div class="setting-value">${esc(b.title)}${b.description ? ' · ' + esc(b.description.slice(0, 60)) : ''} · Site simgesi: ${s.favicon ? 'Özel' : 'Varsayılan'} · Lightbox: ${s.lightbox_enabled ? 'Açık' : 'Kapalı'}</div>
+            <div class="setting-value">${esc(b.title)}${b.description ? ' · ' + esc(b.description.slice(0, 80)) : ''}</div>
           </div>
           <span class="setting-action">${msIcon('chevron_right', 18)}</span>
+        </div>
+        <div class="setting-row" id="editFaviconRow">
+          ${ico('image')}
+          <div class="setting-info"><div class="setting-label">Site simgesi</div><div class="setting-value">${esc(s.favicon || 'Varsayılan')}</div></div>
+          <span class="setting-action">${msIcon('upload', 16)}${msIcon('chevron_right', 18)}</span>
+        </div>
+        <div class="setting-row setting-row-static">
+          ${ico('image')}
+          <div class="setting-info"><div class="setting-label">Resimleri Lightbox ile aç</div></div>
+          <label class="switch"><input type="checkbox" data-toggle-setting="lightbox_enabled" ${s.lightbox_enabled ? 'checked' : ''}><span class="slider"></span></label>
         </div>
         <div class="setting-row" id="editSearchVisibleRow">
           ${ico('search')}
@@ -5185,6 +5388,7 @@
     });
 
     bindClick('editBlogInfoRow', openBlogInfoModal);
+    bindClick('editFaviconRow', openFaviconModal);
     bindClick('editSearchVisibleRow', openSeoMetaModal);
     bindClick('editCommentRulesRow', openCommentRulesModal);
     bindClick('manageBlockedCommentersRow', () => {
@@ -6045,8 +6249,6 @@
 
   function openBlogInfoModal() {
     const b = state.blog;
-    const s = b.settings_arr || {};
-    const curFav = s.favicon || '';
     openModal({
       title: 'Blog Bilgileri',
       bodyHtml: `
@@ -6054,84 +6256,19 @@
           <label>Başlık</label>
           <input type="text" id="biTitle" value="${esc(b.title || '')}" required>
         </div>
-        <div class="field">
+        <div class="field" style="margin-bottom:0;">
           <label>Açıklama</label>
           <textarea id="biDesc" rows="3" placeholder="Blog açıklaması...">${esc(b.description || '')}</textarea>
-        </div>
-        <div class="field" style="padding-top:12px;border-top:1px solid var(--border-light);">
-          <label>Site Simgesi (Favicon)</label>
-          ${curFav ? `<div id="biFavPreviewRow" style="display:flex;align-items:center;gap:10px;margin-bottom:10px;padding:8px 10px;background:#fafafa;border-radius:6px;border:1px solid var(--border-light);"><img src="${esc(curFav)}" alt="" style="width:28px;height:28px;object-fit:contain;"><div style="flex:1;min-width:0;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(curFav)}</div><button type="button" class="btn-outline btn-sm" id="biFavReset" style="padding:3px 8px;font-size:11.5px;">Sıfırla</button></div>` : ''}
-          <input type="file" id="biFavFile" accept=".ico,.png,.svg,.webp,.jpg,.jpeg,image/*">
-          <small style="color:var(--muted);display:block;margin-top:4px;">ICO, PNG, SVG veya WEBP formatında kare bir görsel seçin veya URL girin.</small>
-          <div class="file-rename-box" id="biFavRenameBox" style="display:none;margin-top:8px;">
-            <img id="biFavFilePrev" class="file-preview-thumb" src="" alt="" style="object-fit:contain;background:#fff;">
-            <div class="file-rename-col">
-              <label for="biFavCustomName">${msIcon('edit', 14)} <span>Kaydedilecek Dosya Adı</span></label>
-              <div class="file-rename-input-row">
-                <input type="text" id="biFavCustomName" placeholder="favicon">
-                <span class="file-ext-pill" id="biFavExtPill">.png</span>
-              </div>
-            </div>
-          </div>
-          <input type="text" id="biFavUrl" value="${esc(curFav)}" placeholder="https://..." style="margin-top:8px;">
-        </div>
-        <div class="field" style="margin-bottom:0;padding-top:10px;border-top:1px solid var(--border-light);">
-          <label class="choice-row" style="margin-bottom:0!important;">
-            <input type="checkbox" id="biLightbox" ${s.lightbox_enabled ? 'checked' : ''}>
-            <span><strong>Resimleri Lightbox ile aç</strong><br><small style="color:var(--muted);">Yayın görsellerine tıklandığında tam ekran önizleme açılır.</small></span>
-          </label>
         </div>
       `,
       footerHtml: `<button class="btn-outline" id="biCancel">İptal</button><button class="btn-orange" id="biSave">Kaydet</button>`
     });
-    const favFileEl = document.getElementById('biFavFile');
-    if (favFileEl) {
-      favFileEl.onchange = () => {
-        const f = favFileEl.files && favFileEl.files[0];
-        const box = document.getElementById('biFavRenameBox');
-        if (!f || !box) { if (box) box.style.display = 'none'; return; }
-        const parts = splitFileName(f.name);
-        const nameIn = document.getElementById('biFavCustomName');
-        const extEl = document.getElementById('biFavExtPill');
-        const prevEl = document.getElementById('biFavFilePrev');
-        if (nameIn) nameIn.value = parts.base;
-        if (extEl) extEl.textContent = parts.ext || '';
-        if (prevEl) prevEl.src = URL.createObjectURL(f);
-        box.style.display = 'flex';
-      };
-    }
-    const favResetBtn = document.getElementById('biFavReset');
-    if (favResetBtn) {
-      favResetBtn.onclick = () => {
-        const urlIn = document.getElementById('biFavUrl');
-        if (urlIn) urlIn.value = '';
-        if (favFileEl) favFileEl.value = '';
-        const box = document.getElementById('biFavRenameBox');
-        if (box) box.style.display = 'none';
-        const prevRow = document.getElementById('biFavPreviewRow');
-        if (prevRow) prevRow.style.display = 'none';
-      };
-    }
     document.getElementById('biCancel').onclick = closeModal;
     document.getElementById('biSave').onclick = async () => {
       try {
-        let finalFav = (document.getElementById('biFavUrl').value || '').trim();
-        const fileIn = document.getElementById('biFavFile');
-        if (fileIn && fileIn.files && fileIn.files[0]) {
-          const fd = new FormData();
-          fd.append('file', fileIn.files[0]);
-          const cname = (document.getElementById('biFavCustomName')?.value || '').trim();
-          if (cname) fd.append('custom_name', cname);
-          const up = await apiPost('upload_media', fd);
-          finalFav = up.url;
-        }
         const res = await apiPost('save_settings', {
           title: document.getElementById('biTitle').value.trim(),
-          description: document.getElementById('biDesc').value.trim(),
-          settings: {
-            favicon: finalFav,
-            lightbox_enabled: document.getElementById('biLightbox').checked ? 1 : 0
-          }
+          description: document.getElementById('biDesc').value.trim()
         });
         state.blog = res.blog;
         document.getElementById('currentBlogTitle').textContent = state.blog.title;
@@ -6352,7 +6489,7 @@
       { key: 'section_trash', label: 'Çöp Kutusu', desc: 'Silinen öğeleri geri yükleme veya kalıcı silme' }
     ];
     const settingsRows = [
-      { key: 'settings_basic', label: 'Ayarlar → Temel', desc: 'Blog bilgileri (site simgesi, Lightbox), arama motoru görünürlüğü, Yakında modu ve okuyucu erişimi' },
+      { key: 'settings_basic', label: 'Ayarlar → Temel', desc: 'Blog bilgileri, site simgesi, Lightbox, arama motoru görünürlüğü, Yakında modu ve okuyucu erişimi' },
       { key: 'settings_comments', label: 'Ayarlar → Yorumlar', desc: 'Yorum izinleri, denetim ve yorumcu engelleme' },
       { key: 'settings_security', label: 'Ayarlar → Gizlilik ve Güvenlik', desc: 'Yakında modu, korunan sistem dosyaları ve okuyucu erişimi' },
       { key: 'settings_urls', label: 'Ayarlar → Yayınlama, URL ve RSS', desc: 'Kalıcı bağlantılar, URL köprüleri ve RSS beslemesi' },

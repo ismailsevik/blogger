@@ -1,6 +1,6 @@
 {
-  "version": "1.0.8",
-  "build": 2026121102,
+  "version": "1.0.9",
+  "build": 2026121103,
   "released_at": "2026-12-11",
-  "notes": "pdo_sqlite/sqlite3 eklentisi olmayan PHP 8.x kurulumları için sıfır eklentili dahili Pure-PHP SQLite motoru ve otomatik .sqlite ikili aktarım desteği eklendi; Ayarlar → Temel altına Arama motorlarında görünür anahtarı, Yakında modu ve Okuyucu erişimi taşındı, Site simgesi ve Lightbox Blog bilgileri altına alındı; Tema HTML Düzenleyici pencereleme + Blogger renkli sözdizimi vurgulaması ile kasmadan widget atlama özelliğine kavuştu; Blogger XML/ZIP tema içe aktarma ve şablon motoru (<style>/<script> içi b:* & skin değişkenleri, Label widget senkronizasyonu, v3 byline/OG meta, saf PHP ZIP desteği) geliştirildi."
+  "notes": "Tema HTML Düzenleyicisinde <b:skin>, <b:template-skin> ve <style> blokları için tam CSS sözdizimi renklendirmesi (seçiciler, @kuralları, özellikler, değerler, renk kodları, birimler, !important ve skin değişkenleri) eklendi; editör yazı tipi Blogger HTML düzenleyicisindeki Roboto Mono fontuna geçirildi; Ayarlar → Temel altında Site simgesi ve Lightbox ayarları eski bağımsız yerlerine geri getirildi."
 }

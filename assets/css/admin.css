@@ -923,31 +923,33 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
 .html-ed-gutter {
   width: 52px; flex-shrink: 0; background: #f7f8f9; border-right: 1px solid #e0e0e0;
   overflow: hidden; user-select: none; position: relative;
-  font-family: "Roboto Mono", Consolas, "Courier New", monospace;
-  font-size: 12px; line-height: 20px; color: #80868b;
+  font-family: "Roboto Mono", "Droid Sans Mono", "Courier New", monospace;
+  font-size: 12px; line-height: 19px; color: #80868b;
+  font-variant-ligatures: none; font-kerning: none;
 }
 .html-ed-gutter-inner {
   padding: 10px 0; will-change: transform;
 }
 .html-ed-ln {
-  height: 20px; padding: 0 8px 0 4px; text-align: right;
+  height: 19px; padding: 0 8px 0 4px; text-align: right;
   font-variant-numeric: tabular-nums;
 }
 .html-ed-ln.is-active {
-  background: #fff3e0; color: #e65100; font-weight: 600;
+  background: #fff3e0; color: #e65100; font-weight: 500;
 }
 .html-ed-stage {
   flex: 1; position: relative; min-width: 0; height: 100%; overflow: hidden; background: #ffffff;
 }
 .html-ed-highlight {
   position: absolute; top: 0; left: 0; margin: 0; padding: 10px 14px;
-  font-family: "Roboto Mono", Consolas, "Courier New", monospace;
-  font-size: 13px; line-height: 20px; tab-size: 2;
+  font-family: "Roboto Mono", "Droid Sans Mono", "Courier New", monospace;
+  font-size: 12.5px; line-height: 19px; tab-size: 2; letter-spacing: 0;
+  font-variant-ligatures: none; font-kerning: none;
   white-space: pre; pointer-events: none; color: #202124;
   will-change: transform; min-width: 100%;
 }
 .html-ed-hl-line {
-  display: block; min-height: 20px;
+  display: block; min-height: 19px;
 }
 .html-ed-hl-line.is-active {
   background: #fff8e1;
@@ -956,14 +958,15 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
   position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none;
   background: transparent; color: transparent; -webkit-text-fill-color: transparent;
   caret-color: #202124; padding: 10px 14px; margin: 0;
-  font-family: "Roboto Mono", Consolas, "Courier New", monospace;
-  font-size: 13px; line-height: 20px; tab-size: 2;
+  font-family: "Roboto Mono", "Droid Sans Mono", "Courier New", monospace;
+  font-size: 12.5px; line-height: 19px; tab-size: 2; letter-spacing: 0;
+  font-variant-ligatures: none; font-kerning: none;
   white-space: pre; overflow: auto; -webkit-overflow-scrolling: touch;
 }
 .html-ed-area::selection {
   background: rgba(255, 87, 34, 0.22);
 }
-/* Classic Blogger HTML Editor Syntax Colors */
+/* Classic Blogger (CodeMirror) HTML & CSS Syntax Colors */
 .hl-btag { color: #7f0055; font-weight: 500; }
 .hl-tag { color: #117700; }
 .hl-attr { color: #0000cc; }
@@ -973,6 +976,13 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
 .hl-var { color: #0f766e; font-weight: 500; }
 .hl-num { color: #116644; }
 .hl-kw { color: #770088; }
+.hl-css-at { color: #770088; font-weight: 500; }
+.hl-css-sel { color: #0055aa; }
+.hl-css-prop { color: #0b57d0; }
+.hl-css-fn { color: #0055aa; }
+.hl-css-color { color: #c41a16; }
+.hl-css-imp { color: #c5221f; font-weight: 500; }
+.hl-punc { color: #5f6368; }
 
 /* Modal */
 .modal-overlay {
