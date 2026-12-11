@@ -1,6 +1,6 @@
 {
-  "version": "1.0.10",
-  "build": 2026121104,
+  "version": "1.0.11",
+  "build": 2026121105,
   "released_at": "2026-12-11",
-  "notes": "Tema HTML Düzenleyicisindeki kod renklendirme paleti (#b75501, #015692, #54790d, #f15a5a, #656e77) olarak güncellendi; Roboto Mono fontu yerel WOFF2 dosyaları (assets/fonts/) olarak eklendi ve harici Google Fonts <link> etiketleri kaldırılarak font yükleme gecikmesi giderildi."
+  "notes": "Tema HTML Düzenleyicisindeki 5 renkli palet (#54790d etiketler ve sayılar, #015692 özellikler ve CSS değerleri/@kurallar, #f15a5a tırnak içi değerler ve !important, #b75501 yorum satırları, #656e77 CSS seçicileri/özellik adları ve noktalama) Google Blogger HTML Düzenle yerleşimiyle birebir eşleştirildi."
 }

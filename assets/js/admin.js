@@ -4424,8 +4424,7 @@
         /(\s+)((?:expr:|b:|xmlns:)?[a-zA-Z0-9_:-]+)(\s*=\s*)("[^"]*"|'[^']*')/g,
         (_, sp, name, eq, val) => {
           const cls = /^(expr:|b:|xmlns:)/i.test(name) ? 'hl-expr' : 'hl-attr';
-          const vHtml = escHl(val).replace(/\bdata:[a-zA-Z0-9_.-]+/g, '<span class="hl-var">$&</span>');
-          return `${sp}<span class="${cls}">${escHl(name)}</span>${escHl(eq)}<span class="hl-str">${vHtml}</span>`;
+          return `${sp}<span class="${cls}">${escHl(name)}</span>${escHl(eq)}<span class="hl-str">${escHl(val)}</span>`;
         }
       );
 

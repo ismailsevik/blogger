@@ -982,21 +982,21 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
 .html-ed-area::selection {
   background: rgba(255, 87, 34, 0.22);
 }
-/* HTML & CSS Syntax Highlight Palette (#b75501, #015692, #54790d, #f15a5a, #656e77) */
-.hl-btag { color: #f15a5a; font-weight: 500; }
-.hl-tag { color: #015692; }
-.hl-attr { color: #b75501; }
-.hl-expr { color: #f15a5a; }
-.hl-str { color: #54790d; }
-.hl-com { color: #656e77; font-style: italic; }
-.hl-var { color: #54790d; font-weight: 500; }
-.hl-num { color: #b75501; }
+/* Google Blogger Edit HTML (CodeMirror) Placement with User Palette (#b75501, #015692, #54790d, #f15a5a, #656e77) */
+.hl-btag { color: #54790d; font-weight: 500; }
+.hl-tag { color: #54790d; }
+.hl-attr { color: #015692; }
+.hl-expr { color: #015692; }
+.hl-str { color: #f15a5a; }
+.hl-com { color: #b75501; }
+.hl-var { color: #015692; }
+.hl-num { color: #54790d; }
 .hl-kw { color: #015692; }
 .hl-css-at { color: #015692; font-weight: 500; }
-.hl-css-sel { color: #b75501; }
-.hl-css-prop { color: #015692; }
-.hl-css-fn { color: #b75501; }
-.hl-css-color { color: #f15a5a; }
+.hl-css-sel { color: #656e77; }
+.hl-css-prop { color: #656e77; }
+.hl-css-fn { color: #015692; }
+.hl-css-color { color: #015692; }
 .hl-css-imp { color: #f15a5a; font-weight: 500; }
 .hl-punc { color: #656e77; }
 
