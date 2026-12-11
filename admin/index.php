@@ -52,9 +52,6 @@ if ($needsSetup) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>İlk Kurulum - Blogger</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff5722'/%3E%3Cpath fill='%23fff' d='M10 8h7a5 5 0 0 1 3.7 8.4A5.5 5.5 0 0 1 17.5 24H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zm3 4v3h3.5a1.5 1.5 0 0 0 0-3H13zm0 6v3h4a1.5 1.5 0 0 0 0-3h-4z'/%3E%3C/svg%3E">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500&display=swap">
     <link rel="stylesheet" href="<?= Helpers::e($basePath) ?>/assets/css/admin.css?v=<?= Helpers::e($cssVer) ?>">
 </head>
 <body class="login-body">
@@ -333,9 +330,6 @@ if (!$user || $authView === 'invite'):
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= Helpers::e($pageTitle) ?></title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff5722'/%3E%3Cpath fill='%23fff' d='M10 8h7a5 5 0 0 1 3.7 8.4A5.5 5.5 0 0 1 17.5 24H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zm3 4v3h3.5a1.5 1.5 0 0 0 0-3H13zm0 6v3h4a1.5 1.5 0 0 0 0-3h-4z'/%3E%3C/svg%3E">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500&display=swap">
     <link rel="stylesheet" href="<?= Helpers::e($basePath) ?>/assets/css/admin.css?v=<?= Helpers::e($cssVer) ?>">
 </head>
 <body class="login-body">
@@ -675,9 +669,6 @@ if (!in_array($initialSection, $validSections, true)) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Blogger: <?= Helpers::e($activeBlog['title']) ?></title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff5722'/%3E%3Cpath fill='%23fff' d='M10 8h7a5 5 0 0 1 3.7 8.4A5.5 5.5 0 0 1 17.5 24H10a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2zm3 4v3h3.5a1.5 1.5 0 0 0 0-3H13zm0 6v3h4a1.5 1.5 0 0 0 0-3h-4z'/%3E%3C/svg%3E">
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@400;500&display=swap">
     <link rel="stylesheet" href="<?= Helpers::e($basePath) ?>/assets/css/admin.css?v=<?= Helpers::e($cssVer) ?>">
 </head>
 <body data-blog-id="<?= $activeBlogId ?>" data-csrf="<?= Helpers::e(Auth::csrfToken()) ?>" data-base-path="<?= Helpers::e($basePath) ?>" data-admin-base="<?= Helpers::e($adminBase) ?>" data-initial-section="<?= Helpers::e($initialSection) ?>" data-base-url="<?= Helpers::e(Helpers::baseUrl()) ?>">
