@@ -4356,19 +4356,19 @@
       let isShifting = false;
       let hlTimer = null;
 
-      // Fast per-line context map (0=HTML, 1=CSS inside <b:skin>/<b:template-skin>/<style>, |4=inside /*..*/, |8=inside <!--..-->)
+      // Fast per-line context map (0=HTML, 1=CSS, 2=JS, |4=inside /*..*/, |8=inside <!--..-->)
       const computeLineStates = () => {
         const len = allLines.length;
         const st = new Uint8Array(len);
-        let inCss = false;
-        let inCssCom = false;
+        let mode = 0; // 0=HTML, 1=CSS, 2=JS
+        let inBlockCom = false;
         let inHtmlCom = false;
         for (let i = 0; i < len; i++) {
-          st[i] = (inCss ? 1 : 0) | (inCssCom ? 4 : 0) | (inHtmlCom ? 8 : 0);
+          st[i] = mode | (inBlockCom ? 4 : 0) | (inHtmlCom ? 8 : 0);
           const ln = allLines[i];
           if (!ln) continue;
           const low = ln.toLowerCase();
-          if (!inCss) {
+          if (mode === 0) {
             if (inHtmlCom) {
               if (low.includes('-->')) inHtmlCom = false;
             } else {
@@ -4377,36 +4377,45 @@
               if (oc !== -1 && oc > cc) inHtmlCom = true;
             }
             if (!inHtmlCom) {
-              const openSkin = /<(?:b:skin|b:template-skin|style)(?:\s[^>]*)?>/i.exec(ln);
-              if (openSkin) {
-                const afterOpen = low.slice(openSkin.index + openSkin[0].length);
+              const openCss = /<(?:b:skin|b:template-skin|style)(?:\s[^>]*)?>/i.exec(ln);
+              const openJs = /<script(?:\s[^>]*)?>/i.exec(ln);
+              if (openCss && (!openJs || openCss.index < openJs.index)) {
+                const afterOpen = low.slice(openCss.index + openCss[0].length);
                 if (!/<\/(?:b:skin|b:template-skin|style)\s*>/i.test(afterOpen)) {
-                  inCss = true;
+                  mode = 1;
                   const ocm = afterOpen.lastIndexOf('/*');
                   const ccm = afterOpen.lastIndexOf('*/');
-                  if (ocm !== -1 && ocm > ccm) inCssCom = true;
+                  if (ocm !== -1 && ocm > ccm) inBlockCom = true;
+                }
+              } else if (openJs && !/\/>$/.test(openJs[0])) {
+                const afterOpen = low.slice(openJs.index + openJs[0].length);
+                if (!/<\/script\s*>/i.test(afterOpen)) {
+                  mode = 2;
+                  const ocm = afterOpen.lastIndexOf('/*');
+                  const ccm = afterOpen.lastIndexOf('*/');
+                  if (ocm !== -1 && ocm > ccm) inBlockCom = true;
                 }
               }
             }
           } else {
-            const closeSkin = /<\/(?:b:skin|b:template-skin|style)\s*>/i.exec(ln);
-            if (closeSkin) {
-              inCss = false;
-              inCssCom = false;
+            const closeRe = mode === 1 ? /<\/(?:b:skin|b:template-skin|style)\s*>/i : /<\/script\s*>/i;
+            if (closeRe.test(ln)) {
+              mode = 0;
+              inBlockCom = false;
             } else {
               let p = 0;
               while (p < ln.length) {
-                if (inCssCom) {
+                if (inBlockCom) {
                   const endC = ln.indexOf('*/', p);
                   if (endC === -1) break;
-                  inCssCom = false;
+                  inBlockCom = false;
                   p = endC + 2;
                 } else {
                   const stC = ln.indexOf('/*', p);
                   if (stC === -1) break;
                   const endC = ln.indexOf('*/', stC + 2);
                   if (endC === -1) {
-                    inCssCom = true;
+                    inBlockCom = true;
                     break;
                   }
                   p = endC + 2;
@@ -4418,7 +4427,7 @@
         lineStates = st;
       };
 
-      // Fast Blogger-style XML/HTML + CSS syntax highlighter (capped per-line so giant minified CSS lines stay <1ms)
+      // Full-fledged Google Blogger (CodeMirror 5 Default) XML/HTML + CSS + JS syntax highlighter
       const escHl = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const highlightAttrs = (raw) => raw.replace(
         /(\s+)((?:expr:|b:|xmlns:)?[a-zA-Z0-9_:-]+)(\s*=\s*)("[^"]*"|'[^']*')/g,
@@ -4428,8 +4437,15 @@
         }
       );
 
+      const CSS_TAG_SEL_SET = new Set([
+        'html','body','div','span','a','p','h1','h2','h3','h4','h5','h6','header','footer','nav','main',
+        'section','article','aside','img','ul','ol','li','dl','dt','dd','table','thead','tbody','tr','td','th',
+        'form','input','button','textarea','select','option','label','fieldset','svg','path','iframe','video',
+        'audio','canvas','figure','figcaption','blockquote','pre','code','hr','br','b','i','em','strong','small','sub','sup'
+      ]);
+
       const highlightCssValue = (val) => {
-        const valRe = /("[^"]*"|'[^']*'|\/\*[\s\S]*?(?:\*\/|$)|\$\([a-zA-Z0-9_.-]+\)|\$[a-zA-Z0-9_.-]+|!important\b|#[0-9a-fA-F]{3,8}\b|\b(?:url|var|calc|rgba?|hsla?|linear-gradient|radial-gradient|clamp|min|max|repeat|minmax|translate3d|translateX|translateY|scale|rotate)(?=\s*\()|-?\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|vmin|vmax|ch|s|ms|deg|fr)?\b|\b(?:none|auto|inherit|initial|unset|block|inline|inline-block|inline-flex|flex|grid|table|relative|absolute|fixed|sticky|static|hidden|visible|scroll|clip|solid|dashed|dotted|transparent|currentColor|center|left|right|top|bottom|nowrap|wrap|pointer|default|bold|normal|italic|cover|contain|both|all|ease|ease-in|ease-out|ease-in-out|linear|space-between|space-around|flex-start|flex-end|stretch|column|row|border-box)\b)/gi;
+        const valRe = /("[^"]*"|'[^']*'|\/\*[\s\S]*?(?:\*\/|$)|\$\([a-zA-Z0-9_.-]+\)|\$[a-zA-Z0-9_.-]+|--[a-zA-Z0-9_-]+|!important\b|#[0-9a-fA-F]{3,8}\b|\b(?:url|var|calc|rgba?|hsla?|linear-gradient|radial-gradient|clamp|min|max|repeat|minmax|translate3d|translateX|translateY|scale|rotate|cubic-bezier)(?=\s*\()|-?\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|vmin|vmax|ch|s|ms|deg|fr|pt)?\b|\b(?:none|auto|inherit|initial|unset|block|inline|inline-block|inline-flex|flex|grid|table|relative|absolute|fixed|sticky|static|hidden|visible|scroll|clip|solid|dashed|dotted|transparent|currentColor|center|left|right|top|bottom|nowrap|wrap|pointer|default|bold|normal|italic|cover|contain|both|all|ease|ease-in|ease-out|ease-in-out|linear|space-between|space-around|flex-start|flex-end|stretch|column|row|border-box|content-box|sans-serif|serif|monospace)\b)/gi;
         let out = '';
         let last = 0;
         let m;
@@ -4438,12 +4454,12 @@
           const t = m[0];
           if (t.startsWith('/*')) out += `<span class="hl-com">${escHl(t)}</span>`;
           else if (t[0] === '"' || t[0] === "'") out += `<span class="hl-str">${escHl(t)}</span>`;
-          else if (t[0] === '$') out += `<span class="hl-var">${escHl(t)}</span>`;
+          else if (t[0] === '$' || t.startsWith('--')) out += `<span class="hl-var">${escHl(t)}</span>`;
           else if (/^!important$/i.test(t)) out += `<span class="hl-css-imp">${escHl(t)}</span>`;
           else if (t[0] === '#') out += `<span class="hl-css-color">${escHl(t)}</span>`;
           else if (/^-?\d/.test(t)) out += `<span class="hl-num">${escHl(t)}</span>`;
           else if (val[valRe.lastIndex] === '(') out += `<span class="hl-css-fn">${escHl(t)}</span>`;
-          else out += `<span class="hl-kw">${escHl(t)}</span>`;
+          else out += `<span class="hl-atom">${escHl(t)}</span>`;
           last = valRe.lastIndex;
         }
         if (last < val.length) out += escHl(val.slice(last));
@@ -4452,7 +4468,7 @@
 
       const highlightCssSegment = (seg) => {
         if (!seg) return '';
-        const cssRe = /(\/\*[\s\S]*?(?:\*\/|$)|<!\[CDATA\[|\]\]>|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|@[a-zA-Z-]+|\$\([a-zA-Z0-9_.-]+\)|"[^"]*"|'[^']*'|((?:--|[a-zA-Z-])[a-zA-Z0-9_-]*)(\s*:\s*)([^;{}]+)(?=[;}]|$)|([.#][a-zA-Z0-9_-]+|:{1,2}[a-zA-Z0-9_-]+)|[{}();])/g;
+        const cssRe = /(\/\*[\s\S]*?(?:\*\/|$)|<!\[CDATA\[|\]\]>|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|@[a-zA-Z-]+|\$\([a-zA-Z0-9_.-]+\)|"[^"]*"|'[^']*'|((?:--|[a-zA-Z-])[a-zA-Z0-9_-]*)(\s*:\s*)([^;{}]+)(?=[;}]|$)|(#[a-zA-Z0-9_-]+)|(\.[a-zA-Z0-9_-]+)|(:{1,2}[a-zA-Z0-9_-]+)|\b([a-zA-Z][a-zA-Z0-9]*)\b|[{}();])/g;
         let out = '';
         let last = 0;
         let m;
@@ -4477,13 +4493,20 @@
             out += `<span class="hl-str">${escHl(tok)}</span>`;
           } else if (m[2] !== undefined) {
             if (m[3] === ':' && /,\s*$/.test(m[4])) {
-              out += `${escHl(m[2])}<span class="hl-css-sel">${escHl(m[3] + m[4].replace(/,\s*$/, ''))}</span><span class="hl-punc">,</span>`;
+              const baseTag = CSS_TAG_SEL_SET.has(m[2].toLowerCase()) ? `<span class="hl-tag">${escHl(m[2])}</span>` : escHl(m[2]);
+              out += `${baseTag}<span class="hl-css-pseudo">${escHl(m[3] + m[4].replace(/,\s*$/, ''))}</span><span class="hl-punc">,</span>`;
             } else {
-              // CSS property: value
-              out += `<span class="hl-css-prop">${escHl(m[2])}</span><span class="hl-punc">${escHl(m[3])}</span>${highlightCssValue(m[4])}`;
+              const pCls = m[2].startsWith('--') ? 'hl-var' : 'hl-css-prop';
+              out += `<span class="${pCls}">${escHl(m[2])}</span><span class="hl-punc">${escHl(m[3])}</span>${highlightCssValue(m[4])}`;
             }
           } else if (m[5] !== undefined) {
-            out += `<span class="hl-css-sel">${escHl(m[5])}</span>`;
+            out += `<span class="hl-css-id">${escHl(m[5])}</span>`;
+          } else if (m[6] !== undefined) {
+            out += `<span class="hl-css-cls">${escHl(m[6])}</span>`;
+          } else if (m[7] !== undefined) {
+            out += `<span class="hl-css-pseudo">${escHl(m[7])}</span>`;
+          } else if (m[8] !== undefined) {
+            out += CSS_TAG_SEL_SET.has(m[8].toLowerCase()) ? `<span class="hl-tag">${escHl(m[8])}</span>` : escHl(m[8]);
           } else if (tok.length === 1 && '{}();'.includes(tok)) {
             out += `<span class="hl-punc">${escHl(tok)}</span>`;
           } else {
@@ -4495,12 +4518,47 @@
         return out;
       };
 
+      const highlightJsSegment = (seg) => {
+        if (!seg) return '';
+        const jsRe = /(\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*|<!\[CDATA\[|\]\]>|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:function|var|let|const|return|if|else|for|while|do|switch|case|default|break|continue|try|catch|finally|throw|new|typeof|instanceof|void|delete|in|of|this|class|extends|super|async|await|import|export|from)\b|\b(?:true|false|null|undefined|NaN|Infinity)\b|\b(?:window|document|console|Math|JSON|Array|Object|String|Number|Boolean|Date|RegExp|Promise|Map|Set|URL|FormData|fetch|setTimeout|setInterval|clearTimeout|clearInterval|parseInt|parseFloat)\b|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b)/g;
+        let out = '';
+        let last = 0;
+        let m;
+        while ((m = jsRe.exec(seg)) !== null) {
+          if (m.index > last) out += escHl(seg.slice(last, m.index));
+          const t = m[0];
+          if (t.startsWith('/*') || t.startsWith('//') || t === '<![CDATA[' || t === ']]>') {
+            out += `<span class="hl-com">${escHl(t)}</span>`;
+          } else if (t.startsWith('<')) {
+            const tm = t.match(/^(<\/?)([a-zA-Z0-9_:.-]+)([\s\S]*?)(\/?>)$/);
+            if (tm) {
+              const attrHtml = tm[3] ? highlightAttrs(tm[3]) : '';
+              out += `<span class="hl-btag">${escHl(tm[1] + tm[2])}</span>${attrHtml}<span class="hl-btag">${escHl(tm[4])}</span>`;
+            } else {
+              out += escHl(t);
+            }
+          } else if (t[0] === '"' || t[0] === "'" || t[0] === '`') {
+            out += `<span class="hl-str">${escHl(t)}</span>`;
+          } else if (/^(?:0x|\d)/.test(t)) {
+            out += `<span class="hl-num">${escHl(t)}</span>`;
+          } else if (/^(?:true|false|null|undefined|NaN|Infinity)$/.test(t)) {
+            out += `<span class="hl-atom">${escHl(t)}</span>`;
+          } else if (/^(?:window|document|console|Math|JSON|Array|Object|String|Number|Boolean|Date|RegExp|Promise|Map|Set|URL|FormData|fetch|setTimeout|setInterval|clearTimeout|clearInterval|parseInt|parseFloat)$/.test(t)) {
+            out += `<span class="hl-def">${escHl(t)}</span>`;
+          } else {
+            out += `<span class="hl-kw">${escHl(t)}</span>`;
+          }
+          last = jsRe.lastIndex;
+        }
+        if (last < seg.length) out += escHl(seg.slice(last));
+        return out;
+      };
+
       const highlightCssLine = (line, startInCom) => {
         if (!line) return ' ';
         const MAX_HL = 3200;
         const head = line.length > MAX_HL ? line.slice(0, MAX_HL) : line;
         const tail = line.length > MAX_HL ? escHl(line.slice(MAX_HL)) : '';
-        // If this line closes </b:skin>, </b:template-skin>, or </style>, split around the closing tag
         const closeM = /<\/(?:b:skin|b:template-skin|style)\s*>/i.exec(head);
         if (closeM) {
           const before = head.slice(0, closeM.index);
@@ -4517,15 +4575,38 @@
           if (endIdx === -1) {
             return `<span class="hl-com">${escHl(head)}</span>${tail}`;
           }
-          const comPart = head.slice(0, endIdx + 2);
-          const restPart = head.slice(endIdx + 2);
-          return `<span class="hl-com">${escHl(comPart)}</span>` + highlightCssSegment(restPart) + tail;
+          return `<span class="hl-com">${escHl(head.slice(0, endIdx + 2))}</span>` + highlightCssSegment(head.slice(endIdx + 2)) + tail;
         }
         return highlightCssSegment(head) + tail;
       };
 
+      const highlightJsLine = (line, startInCom) => {
+        if (!line) return ' ';
+        const MAX_HL = 3200;
+        const head = line.length > MAX_HL ? line.slice(0, MAX_HL) : line;
+        const tail = line.length > MAX_HL ? escHl(line.slice(MAX_HL)) : '';
+        const closeM = /<\/script\s*>/i.exec(head);
+        if (closeM) {
+          const before = head.slice(0, closeM.index);
+          const tagStr = closeM[0];
+          const after = head.slice(closeM.index + tagStr.length);
+          return (before ? highlightJsLine(before, startInCom) : '')
+            + `<span class="hl-tag">${escHl(tagStr)}</span>`
+            + (after ? highlightHtmlSegment(after) : '')
+            + tail;
+        }
+        if (startInCom) {
+          const endIdx = head.indexOf('*/');
+          if (endIdx === -1) {
+            return `<span class="hl-com">${escHl(head)}</span>${tail}`;
+          }
+          return `<span class="hl-com">${escHl(head.slice(0, endIdx + 2))}</span>` + highlightJsSegment(head.slice(endIdx + 2)) + tail;
+        }
+        return highlightJsSegment(head) + tail;
+      };
+
       const highlightHtmlSegment = (head) => {
-        const tokenRe = /(<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|\/\*[\s\S]*?(?:\*\/|$)|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|<\/?[a-zA-Z!][a-zA-Z0-9_:-]*(?:\s[^>]*)?\/?>|\$\([a-zA-Z0-9_.-]+\))/g;
+        const tokenRe = /(<!--[\s\S]*?(?:-->|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<\?xml[\s\S]*?(?:\?>|$)|<!DOCTYPE[^>]*>|\/\*[\s\S]*?(?:\*\/|$)|<\/?(?:b:[a-zA-Z0-9_-]+|data:[a-zA-Z0-9_.-]+)(?:\s[^>]*)?\/?>|<\/?[a-zA-Z][a-zA-Z0-9_:-]*(?:\s[^>]*)?\/?>|\$\([a-zA-Z0-9_.-]+\))/gi;
         let out = '';
         let last = 0;
         let m;
@@ -4536,6 +4617,8 @@
           const tok = m[0];
           if (tok.startsWith('<!--') || tok.startsWith('<![CDATA[') || tok.startsWith('/*')) {
             out += `<span class="hl-com">${escHl(tok)}</span>`;
+          } else if (/^<\?xml|^<!DOCTYPE/i.test(tok)) {
+            out += `<span class="hl-meta">${escHl(tok)}</span>`;
           } else if (tok.startsWith('$(')) {
             out += `<span class="hl-var">${escHl(tok)}</span>`;
           } else if (tok.startsWith('<')) {
@@ -4561,12 +4644,12 @@
 
       const highlightBloggerLine = (line, stFlags = 0) => {
         if (!line) return ' ';
-        const isCss = (stFlags & 1) !== 0;
-        const inCssCom = (stFlags & 4) !== 0;
+        const mode = stFlags & 3;
+        const inBlockCom = (stFlags & 4) !== 0;
         const inHtmlCom = (stFlags & 8) !== 0;
-        if (isCss) {
-          return highlightCssLine(line, inCssCom);
-        }
+        if (mode === 1) return highlightCssLine(line, inBlockCom);
+        if (mode === 2) return highlightJsLine(line, inBlockCom);
+
         const MAX_HL = 3200;
         const head = line.length > MAX_HL ? line.slice(0, MAX_HL) : line;
         const tail = line.length > MAX_HL ? escHl(line.slice(MAX_HL)) : '';
@@ -4575,18 +4658,25 @@
           if (endC === -1) return `<span class="hl-com">${escHl(head)}</span>${tail}`;
           return `<span class="hl-com">${escHl(head.slice(0, endC + 3))}</span>` + highlightHtmlSegment(head.slice(endC + 3)) + tail;
         }
-        // Handle single-line <style>...</style> or <b:skin>...</b:skin> cleanly
         const inlineStyleM = /(<(?:style|b:skin|b:template-skin)(?:\s[^>]*)?>)([\s\S]*?)(<\/(?:style|b:skin|b:template-skin)\s*>|$)/i.exec(head);
         if (inlineStyleM) {
           const pre = head.slice(0, inlineStyleM.index);
-          const openTag = inlineStyleM[1];
-          const cssInner = inlineStyleM[2];
-          const closeTag = inlineStyleM[3];
           const post = head.slice(inlineStyleM.index + inlineStyleM[0].length);
           return (pre ? highlightHtmlSegment(pre) : '')
-            + highlightHtmlSegment(openTag)
-            + (cssInner ? highlightCssSegment(cssInner) : '')
-            + (closeTag ? highlightHtmlSegment(closeTag) : '')
+            + highlightHtmlSegment(inlineStyleM[1])
+            + (inlineStyleM[2] ? highlightCssSegment(inlineStyleM[2]) : '')
+            + (inlineStyleM[3] ? highlightHtmlSegment(inlineStyleM[3]) : '')
+            + (post ? highlightHtmlSegment(post) : '')
+            + tail;
+        }
+        const inlineJsM = /(<script(?:\s[^>]*)?>)([\s\S]*?)(<\/script\s*>|$)/i.exec(head);
+        if (inlineJsM && !/\/>$/.test(inlineJsM[1])) {
+          const pre = head.slice(0, inlineJsM.index);
+          const post = head.slice(inlineJsM.index + inlineJsM[0].length);
+          return (pre ? highlightHtmlSegment(pre) : '')
+            + highlightHtmlSegment(inlineJsM[1])
+            + (inlineJsM[2] ? highlightJsSegment(inlineJsM[2]) : '')
+            + (inlineJsM[3] ? highlightHtmlSegment(inlineJsM[3]) : '')
             + (post ? highlightHtmlSegment(post) : '')
             + tail;
         }

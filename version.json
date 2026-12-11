@@ -1,6 +1,6 @@
 {
-  "version": "1.0.11",
-  "build": 2026121105,
+  "version": "1.0.12",
+  "build": 2026121106,
   "released_at": "2026-12-11",
-  "notes": "Tema HTML Düzenleyicisindeki 5 renkli palet (#54790d etiketler ve sayılar, #015692 özellikler ve CSS değerleri/@kurallar, #f15a5a tırnak içi değerler ve !important, #b75501 yorum satırları, #656e77 CSS seçicileri/özellik adları ve noktalama) Google Blogger HTML Düzenle yerleşimiyle birebir eşleştirildi."
+  "notes": "Tema HTML Düzenleyicisi Google Blogger'ın orijinal CodeMirror 5 sözdizimi renkleriyle tam teşekküllü (HTML, Blogger XML, CSS seçicileri/özellikleri/değerleri ve JavaScript <script> blokları dahil) olarak güncellendi."
 }

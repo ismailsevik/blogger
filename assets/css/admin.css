@@ -937,10 +937,10 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
   overflow: hidden; contain: strict;
 }
 .html-ed-gutter {
-  width: 52px; flex-shrink: 0; background: #f7f8f9; border-right: 1px solid #e0e0e0;
+  width: 52px; flex-shrink: 0; background: #f7f7f7; border-right: 1px solid #dddddd;
   overflow: hidden; user-select: none; position: relative;
   font-family: "Roboto Mono", "Droid Sans Mono", "Courier New", monospace;
-  font-size: 12px; line-height: 19px; color: #80868b;
+  font-size: 12px; line-height: 19px; color: #999999;
   font-variant-ligatures: none; font-kerning: none;
 }
 .html-ed-gutter-inner {
@@ -961,7 +961,7 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
   font-family: "Roboto Mono", "Droid Sans Mono", "Courier New", monospace;
   font-size: 12.5px; line-height: 19px; tab-size: 2; letter-spacing: 0;
   font-variant-ligatures: none; font-kerning: none;
-  white-space: pre; pointer-events: none; color: #202124;
+  white-space: pre; pointer-events: none; color: #000000;
   will-change: transform; min-width: 100%;
 }
 .html-ed-hl-line {
@@ -973,7 +973,7 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
 .html-ed-area {
   position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none;
   background: transparent; color: transparent; -webkit-text-fill-color: transparent;
-  caret-color: #202124; padding: 10px 14px; margin: 0;
+  caret-color: #000000; padding: 10px 14px; margin: 0;
   font-family: "Roboto Mono", "Droid Sans Mono", "Courier New", monospace;
   font-size: 12.5px; line-height: 19px; tab-size: 2; letter-spacing: 0;
   font-variant-ligatures: none; font-kerning: none;
@@ -982,23 +982,28 @@ a.setting-row, a.setting-row:hover { color: var(--text); text-decoration: none !
 .html-ed-area::selection {
   background: rgba(255, 87, 34, 0.22);
 }
-/* Google Blogger Edit HTML (CodeMirror) Placement with User Palette (#b75501, #015692, #54790d, #f15a5a, #656e77) */
-.hl-btag { color: #54790d; font-weight: 500; }
-.hl-tag { color: #54790d; }
-.hl-attr { color: #015692; }
-.hl-expr { color: #015692; }
-.hl-str { color: #f15a5a; }
-.hl-com { color: #b75501; }
-.hl-var { color: #015692; }
-.hl-num { color: #54790d; }
-.hl-kw { color: #015692; }
-.hl-css-at { color: #015692; font-weight: 500; }
-.hl-css-sel { color: #656e77; }
-.hl-css-prop { color: #656e77; }
-.hl-css-fn { color: #015692; }
-.hl-css-color { color: #015692; }
-.hl-css-imp { color: #f15a5a; font-weight: 500; }
-.hl-punc { color: #656e77; }
+/* Authentic Google Blogger Edit HTML (CodeMirror 5 Default Theme) Syntax Colors */
+.hl-btag { color: #117700; }
+.hl-tag { color: #117700; }
+.hl-attr { color: #0000cc; }
+.hl-expr { color: #0000cc; }
+.hl-str { color: #aa1111; }
+.hl-com { color: #aa5500; }
+.hl-meta { color: #555555; }
+.hl-var { color: #0055aa; }
+.hl-num { color: #116644; }
+.hl-atom { color: #221199; }
+.hl-kw { color: #770088; }
+.hl-def { color: #0000ff; }
+.hl-css-at { color: #0000ff; }
+.hl-css-cls { color: #555555; }
+.hl-css-id { color: #3300aa; }
+.hl-css-pseudo { color: #008855; }
+.hl-css-prop { color: #000000; }
+.hl-css-fn { color: #0055aa; }
+.hl-css-color { color: #221199; }
+.hl-css-imp { color: #770088; }
+.hl-punc { color: #000000; }
 
 /* Modal */
 .modal-overlay {
